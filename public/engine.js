@@ -4,7 +4,7 @@
 (function (root) {
   // Phones compare this with the server's copy and reload themselves when it differs.
   // It is a fingerprint of the files in public. Run  npm run stamp  after changing them.
-  const VERSION = '0b4bed53';
+  const VERSION = 'a38f6996';
   const COLORS = ['r', 'y', 'g', 'b'];
   const COLOR_NAMES = { r: 'red', y: 'yellow', g: 'green', b: 'blue' };
   const VALUE_NAMES = { S: 'skip', R: 'reverse', D: 'draw two' };
@@ -45,17 +45,25 @@
     return card[0] === color || (!isWild(top) && card[1] === top[1]);
   }
 
+  // House rules: { two: +2 on +2, four: +4 on +4, mix: +4 on +2 }. While cards are due,
+  // the next player may only add to the stack or take them all. A stacked +4 can be
+  // played whatever else is in the hand.
+  const stacks = (card, top, rules) => !!rules && (top[1] === 'D' ? (card[1] === 'D' && !!rules.two) || (card[1] === 'F' && !!rules.mix)
+    : top[1] === 'F' && card[1] === 'F' && !!rules.four);
+  const stackable = (v, rules) => !!rules && (v === 'D' ? !!(rules.two || rules.mix) : v === 'F' && !!rules.four);
+  const legal = (card, s) => (s.due ? stacks(card, s.top, s.rules) : canPlay(card, s.hand, s.top, s.color));
+
   const threat = n => (n <= 1 ? 3 : n === 2 ? 2 : n === 3 ? 1 : 0);
 
   // others: how many cards each opponent holds, in turn order, next player first.
   // Returns every legal play, best first, by rules of thumb alone.
   // only: the card just drawn, when that is the only one the rules let me play.
-  function suggest({ hand, top, color, others, only }, w = rulesFor(others)) {
+  function suggest({ hand, top, color, others, only, due, rules }, w = rulesFor(others)) {
     const next = others[0], prev = others[others.length - 1];
     const heads = others.length === 1;
     const plays = [];
     for (const card of new Set(hand)) {
-      if (only && card !== only || !canPlay(card, hand, top, color)) continue;
+      if (only && card !== only || !legal(card, { hand, top, color, due, rules })) continue;
       const rest = hand.slice();
       rest.splice(rest.indexOf(card), 1);
       for (const c of isWild(card) ? COLORS : [card[0]]) {
@@ -77,7 +85,7 @@
 
   // The same choice as suggest()[0], counted in one pass. advise() calls this
   // hundreds of thousands of times, so it avoids building lists.
-  function quick({ hand, top, color, others, only }, w = rulesFor(others)) {
+  function quick({ hand, top, color, others, only, due, rules }, w = rulesFor(others)) {
     const next = threat(others[0]), prev = threat(others[others.length - 1]);
     const heads = others.length === 1, topWild = isWild(top);
     const inColor = { r: 0, y: 0, g: 0, b: 0, w: 0 }, inValue = {};
@@ -86,7 +94,7 @@
     for (const card of hand) {
       if (only && card !== only) continue;
       const k = card[0], v = card[1], wild = k === 'w';
-      if (wild ? v === 'F' && inColor[color] : k !== color && (topWild || v !== top[1])) continue;
+      if (due ? !stacks(card, top, rules) : wild ? v === 'F' && inColor[color] : k !== color && (topWild || v !== top[1])) continue;
       if (hand.length === 1) return { card, color: wild ? 'r' : k };
       let c = k, s;
       if (wild) {
@@ -107,8 +115,8 @@
     2: { follow: 0.5, keepWild: 32, keepFour: 12, again: 1.5, block: 3, out: 270 },
     4: { follow: 1.5, keepWild: 8, keepFour: 16, again: 1, block: 1, out: 180 },
   };
-  function sharp({ hand, top, color, others, after, only }, w = OPEN[others.length === 1 ? 2 : 4]) {
-    if (hand.length === 1) return quick({ hand, top, color, others, only });
+  function sharp({ hand, top, color, others, after, only, due, rules }, w = OPEN[others.length === 1 ? 2 : 4]) {
+    if (hand.length === 1) return quick({ hand, top, color, others, only, due, rules });
     const heads = others.length === 1, topWild = isWild(top);
     const inColor = { r: 0, y: 0, g: 0, b: 0, w: 0 };
     for (const c of hand) inColor[c[0]]++;
@@ -121,7 +129,7 @@
     for (const card of hand) {
       if (only && card !== only) continue;
       const k = card[0], v = card[1], wild = k === 'w';
-      if (wild ? v === 'F' && inColor[color] : k !== color && (topWild || v !== top[1])) continue;
+      if (due ? !stacks(card, top, rules) : wild ? v === 'F' && inColor[color] : k !== color && (topWild || v !== top[1])) continue;
       const skips = v === 'S' || v === 'D' || v === 'F' || (v === 'R' && heads);
       for (const c of wild ? COLORS : [k]) {
         let s = w.follow * (inColor[c] - (wild ? 0 : 1)) - (v === 'W' ? w.keepWild : v === 'F' ? w.keepFour : 0);
@@ -135,6 +143,8 @@
           if (!answers(n, c, wild ? '' : v)) s += w.block;
           else if (others[n - 1] === 1) s -= w.out;
         }
+        // They could send it back with more on top.
+        if (stackable(v, rules) && after(1).some(x => stacks(x, card, rules))) s -= 2 * w.again + w.block;
         if (s > bestScore) { bestScore = s; best = { card, color: c }; }
       }
     }
@@ -142,7 +152,9 @@
   }
 
   // Only uses what everyone can see, so it never gives away someone's cards.
-  function explain({ card, color: c }, { hand, others, seen = [] }) {
+  function explain({ move, card, color: c }, { hand, others, seen = [], due = 0, rules }) {
+    if (move === 'draw') return ['You could play a card, but drawing did better when the app played out the round.', 'If the card you draw fits, you may still play it.'];
+    if (move === 'take') return ['You could stack, but keeping your card did better when the app played out the round.'];
     const next = others[0], prev = others[others.length - 1], heads = others.length === 1;
     const rest = hand.slice();
     rest.splice(rest.indexOf(card), 1);
@@ -152,7 +164,9 @@
     const left = n => n + (n === 1 ? ' card' : ' cards');
     const effect = v === 'D' ? 'draw two and miss a turn' : v === 'F' ? 'draw four and miss a turn'
       : v === 'S' || (v === 'R' && heads) ? 'miss a turn' : '';
-    if (effect) why.push(next <= 3
+    if (stackable(v, rules)) why.push(`The next player must stack on it or take ${due + (v === 'D' ? 2 : 4)} cards and miss a turn.`);
+    else if (due) why.push(`The next player must take ${due + (v === 'D' ? 2 : 4)} cards and miss a turn.`);
+    else if (effect) why.push(next <= 3
       ? `The next player is down to ${left(next)}. This makes them ${effect}.`
       : `It makes the next player ${effect}.`);
     if (v === 'R' && !heads && threat(next) > threat(prev))
@@ -212,6 +226,8 @@
   // Plays a round to the end and returns the winner's seat, or -1 if it stalls.
   // g: { hands, deck, discard, color, turn, dir }, changed as it goes.
   // players: one function per seat, (state, rnd) => { card, color } or nothing to draw.
+  // { move: 'draw' } draws on purpose, and { move: 'take' } takes the cards due.
+  // g.rules and g.due: stacking, see stacks().
   // first: a play the current seat is made to start with.
   // g.lack: optional, one entry per seat. If given, it is kept up to date.
   function finish(g, players, rnd, first) {
@@ -232,17 +248,23 @@
     for (let t = 0; t < 1000; t++) {
       const hand = hands[g.turn], top = discard[discard.length - 1], others = [];
       for (let k = 1; k < n; k++) others.push(hands[seat(k)].length);
-      const state = { hand, top, color: g.color, others, after };
+      const state = { hand, top, color: g.color, others, after, due: g.due, rules: g.rules };
       if (g.lack) {
         state.seen = discard.slice(0, -1);
         state.lack = others.map((_, k) => g.lack[seat(k + 1)]);
       }
       let play = first || players[g.turn](state, rnd);
       first = null;
-      // Nothing to play, so draw one. Only the drawn card may be played now.
+      if (g.due && !play?.card) {
+        draw(g.turn, g.due);
+        g.due = 0;
+        g.turn = seat(1);
+        continue;
+      }
+      // Nothing to play, or drawing on purpose. Only the drawn card may be played now.
       let drew = false;
-      if (!play) {
-        const lack = g.lack?.[g.turn];
+      if (!play?.card) {
+        const lack = !play && g.lack?.[g.turn];
         if (lack) lacks.pass(lack, g.color);
         state.only = draw(g.turn, 1);
         drew = true;
@@ -251,7 +273,7 @@
       }
       let step = 1;
       if (play) {
-        if (!canPlay(play.card, hand, top, g.color)) throw new Error('illegal play ' + play.card);
+        if (!legal(play.card, { hand, top, color: g.color, due: g.due, rules: g.rules })) throw new Error('illegal play ' + play.card);
         hand.splice(hand.indexOf(play.card), 1);
         discard.push(play.card);
         if (g.lack) lacks.play(g.lack[g.turn], drew);
@@ -259,9 +281,11 @@
         const v = play.card[1];
         if (!hand.length) return g.turn;
         if (v === 'R') { if (n === 2) step = 2; else g.dir = -g.dir; }
-        if (v === 'S' || v === 'D' || v === 'F') step = 2;
-        if (v === 'D') draw(seat(1), 2);
-        if (v === 'F') draw(seat(1), 4);
+        if (v === 'S') step = 2;
+        if (v === 'D' || v === 'F') {
+          g.due = (g.due || 0) + (v === 'D' ? 2 : 4);
+          if (!stackable(v, g.rules)) { draw(seat(1), g.due); g.due = 0; step = 2; }
+        }
       }
       g.turn = seat(step);
     }
@@ -273,8 +297,10 @@
   // state.known: their actual hands, where the server has them. Never on a phone.
   //   A hand can be short, if they still have to enter cards they picked up.
   // state.only: the card I just drew, if I did.
-  // It never suggests drawing on purpose. That wins more against people who don't do
-  // it, but when everyone follows the advice nobody gains and rounds drag on.
+  // state.due, state.rules: cards waiting to be taken, and the stacking rules.
+  // state.mayDraw: also consider drawing on purpose. The caller limits how often, as
+  //   rounds drag on when everyone does it. That, and taking the cards due instead of
+  //   stacking, come back with move and no card.
   // The main advice. Tries each legal play in many imaginary rounds, dealing the
   // unseen cards at random each time. A few rounds are mostly luck, so it starts
   // from the rules of thumb and trusts the rounds more as they add up. Returns plays, best first, each with
@@ -287,6 +313,8 @@
     const mine = COLORS.filter(c => hand.some(x => x[0] === c));
     const open = others.every((_, i) => known[i]);
     if (mine.length && !open) plays = plays.filter(p => !isWild(p.card) || mine.includes(p.color));
+    if (hand.length > 1 && state.due) plays.push({ move: 'take', card: null, color: null, score: plays[0].score - 8 });
+    else if (hand.length > 1 && open && state.mayDraw && !state.only) plays.push({ move: 'draw', card: null, color: null, score: plays[0].score });
     const unseen = fullDeck();
     for (const c of [...hand, top, ...seen, ...known.flatMap(h => h || [])]) {
       const i = unseen.indexOf(c);
@@ -298,6 +326,7 @@
     let running = plays;
     const TRUST = 600;        // rounds needed before they outweigh the rules
     const PER_POINT = 0.005;  // one rule point is worth about half a percent
+    const EDGE = 0.06;        // how much better drawing on purpose must look
     const average = f => plays.reduce((t, p) => t + f(p), 0) / plays.length;
     const estimate = () => {
       const mean = average(p => p.wins / p.tried), middle = average(p => p.score);
@@ -319,7 +348,7 @@
       const mixed = shuffle(hand.slice(), deal);
       const seed = Math.floor(deal() * 1e9);
       for (const p of running) {
-        const g = { hands: [mixed.slice(), ...dealt.map(h => h.slice())], deck: deck.slice(), discard: [...seen, top], color, turn: 0, dir: 1 };
+        const g = { hands: [mixed.slice(), ...dealt.map(h => h.slice())], deck: deck.slice(), discard: [...seen, top], color, turn: 0, dir: 1, due: state.due, rules: state.rules };
         if (finish(g, everyone, random(seed), p) === 0) p.wins++;
         p.tried++;
       }
@@ -327,10 +356,12 @@
     if (hand.length === 1) return [{ card: plays[0].card, color: plays[0].color, chance: 1, why: explain(plays[0], state) }];
     estimate();
     plays.sort((a, b) => b.chance - a.chance);
-    return plays.map(p => ({ card: p.card, color: p.color, chance: p.chance, why: explain(p, state) }));
+    // Drawing when I could play is an odd thing to be told, so it must be clearly better.
+    if (plays[0].move === 'draw' && plays[0].chance < plays[1].chance + EDGE) [plays[0], plays[1]] = [plays[1], plays[0]];
+    return plays.map(p => ({ ...(p.move && { move: p.move }), card: p.card, color: p.color, chance: p.chance, why: explain(p, state) }));
   }
 
-  const api = { VERSION, COLORS, COLOR_NAMES, WEIGHTS, DUEL, lacks, isWild, copies, name, fullDeck, canPlay, suggest, quick, sharp, OPEN, advise, finish, random, shuffle };
+  const api = { VERSION, COLORS, COLOR_NAMES, WEIGHTS, DUEL, lacks, isWild, copies, name, fullDeck, canPlay, stacks, stackable, legal, suggest, quick, sharp, OPEN, advise, finish, random, shuffle };
   if (typeof module !== 'undefined') module.exports = api;
   else root.CardSense = api;
 })(this);

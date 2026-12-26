@@ -183,7 +183,7 @@ function tableAdvice() {
 function draw() {
   // Redrawing replaces everything, so keep typing and keyboard focus.
   const typed = [...document.querySelectorAll('input')].map(i => [i.id, i.value]);
-  const f = document.activeElement, focus = f?.id ? '#' + f.id : ['k', 'c', 'i', 'bestcall', 'call', 'color', 'first', 'n', 'do'].filter(k => f?.dataset?.[k] !== undefined)
+  const f = document.activeElement, focus = f?.id ? '#' + f.id : ['k', 'c', 'i', 'bestcall', 'call', 'color', 'first', 'rule', 'n', 'do'].filter(k => f?.dataset?.[k] !== undefined)
     .map(k => `[data-${k}="${f.dataset[k]}"]`).join('') + (f?.dataset?.d ? `[data-d="${f.dataset.d}"]` : '');
   const text = lost && seat ? 'No connection. Trying again…' : error;
   $('error').hidden = !text;
@@ -230,6 +230,9 @@ function drawLobby() {
     <button class="main gap" data-do="setup" ${enough ? '' : 'disabled'}>${over ? 'Start next round' : 'Start the round'}</button>${SAVED}</section>`];
 }
 
+const RULES = { two: ['+2 on a +2'], four: ['+4 on a +4'], mix: ['+4 on a +2'] };
+const rulesOn = r => Object.keys(RULES).filter(k => r?.[k]).map(k => RULES[k][0]);
+
 // Used to start a round, and to put the table right if someone forgot to tap.
 function drawSetup() {
   const d = ui.setup, fix = d.fix, ready = d.top && d.color && d.turn !== null;
@@ -238,20 +241,22 @@ function drawSetup() {
     <button class="main gap" data-do="${fix ? 'savefix' : 'start'}" ${ready && !busy ? '' : 'disabled'}>${fix ? 'Save for everyone' : 'Start for everyone'}</button></div></div>`;
   return [top, `<section><h2>${fix ? 'Whose turn is it?' : 'Who goes first?'}</h2><div class="row gap">${names().map((n, i) => `<button data-first="${i}" class="${d.turn === i ? 'main' : ''}" aria-pressed="${d.turn === i}">${n}</button>`).join('')}</div>
     ${fix && game.players.length > 2 ? `<div class="row gap"><button data-do="dir">Swap direction</button><span class="quiet">Next after ${esc(game.players[d.turn].name)}: ${esc(game.players[(d.turn + d.dir + game.players.length) % game.players.length].name)}</span></div>` : ''}</section>
+    ${fix ? '' : `<section><h2>Stacking</h2><p class="quiet">Allowed: pass the cards on by adding another. Not allowed (official rules): draw and miss a turn.</p><div class="row gap">${Object.keys(RULES).map(k =>
+      `<button data-rule="${k}" class="${d.rules[k] ? 'main' : ''}" aria-pressed="${!!d.rules[k]}">${RULES[k][0]}: ${d.rules[k] ? 'allowed' : 'not allowed'}</button>`).join('')}</div></section>`}
     <section><h2>Top discard</h2><p class="quiet">Tap the card on top of the pile.</p>${d.top && E.isWild(d.top) ? `<div class="note"><h3>Which colour was called?</h3>${colours('data-color', d.color)}</div>` : ''}<div class="gap">${picker()}</div></section>`, d.top ? d.color || '' : ''];
 }
 
 const inOrder = () => { const n = game.players.length; return Array.from({ length: n - 1 }, (_, k) => game.players[(((game.me + game.dir * (k + 1)) % n) + n) % n]); };
-const myState = () => ({ hand: seat.hand, top: game.top, color: game.color, others: inOrder().map(p => p.count), seen: game.seen, only: game.drawn || undefined });
+const myState = () => ({ hand: seat.hand, top: game.top, color: game.color, others: inOrder().map(p => p.count), seen: game.seen, only: game.drawn || undefined, due: game.due, rules: game.rules });
 
 function lastMove() {
   const l = game.last;
-  if (!l) return game.players.some(p => p.count !== 7) ? '' : `${game.turn === game.me ? 'You go' : esc(game.players[game.turn].name) + ' goes'} first.`;
+  if (!l) return game.players.some(p => p.count !== 7) ? '' : `${game.turn === game.me ? 'You go' : esc(game.players[game.turn].name) + ' goes'} first. ${rulesOn(game.rules).length ? `Stacking allowed: ${rulesOn(game.rules).join(', ')}.` : 'No stacking.'}`;
   const who = l.seat === game.me ? 'You' : esc(l.by);
   const hit = l.hit && (game.players[game.me].name === l.hit ? 'You' : esc(l.hit));
   if (l.type === 'play') return `${who} played ${E.name(l.card)}${E.isWild(l.card) ? ' and called ' + E.COLOR_NAMES[l.color] : ''}.` +
-    (l.drew ? ` ${hit} must draw ${l.drew} and miss a turn.` : l.hit ? ` ${hit} ${hit === 'You' ? 'miss' : 'misses'} a turn.` : '');
-  return { draw: `${who} drew a card.`, pass: `${who} passed.`, fix: `${who} fixed the table.`, count: `${who} corrected how many cards they hold.`, undo: `${who} undid the last move.` }[l.type] || '';
+    (l.due ? ` The next player must stack or take ${l.due}.` : l.drew ? ` ${hit} must draw ${l.drew} and miss a turn.` : l.hit ? ` ${hit} ${hit === 'You' ? 'miss' : 'misses'} a turn.` : '');
+  return { draw: `${who} drew a card.`, take: `${who} took ${cards(l.drew)} and ${who === 'You' ? 'miss' : 'misses'} a turn.`, pass: `${who} passed.`, fix: `${who} fixed the table.`, count: `${who} corrected how many cards they hold.`, undo: `${who} undid the last move.` }[l.type] || '';
 }
 
 let thought = {};
@@ -262,7 +267,7 @@ function advice(state) {
   return thought.plays;
 }
 
-const reasons = p => `<h2>Play ${E.name(p.card)}${E.isWild(p.card) ? ', call ' + E.COLOR_NAMES[p.color] : ''}</h2><ul class="why">${p.why.map(w => `<li>${w}</li>`).join('')}</ul>`;
+const reasons = p => `<h2>${p.move === 'draw' ? 'Draw instead of playing' : p.move === 'take' ? `Take the ${cards(game.due)}` : `${solo || !game.due ? 'Play' : 'Stack your'} ${E.name(p.card)}`}${!p.card ? '' : E.isWild(p.card) ? ', call ' + E.COLOR_NAMES[p.color] : ''}</h2><ul class="why">${p.why.map(w => `<li>${w}</li>`).join('')}</ul>`;
 // The button under the advice. A wild asks which colour was called instead.
 const playIt = (p, name, off = '') => E.isWild(p.card)
   ? `<p>Tap the colour you call:</p><div class="gap">${colours('data-bestcall', p.color, off)}</div>`
@@ -292,12 +297,17 @@ function drawTable() {
   const me = game.players[game.me], mine = game.turn === game.me, short = me.count - seat.hand.length;
   const best = mine && !short ? tableAdvice() : null, off = busy || Date.now() < (ui.hold || 0) ? 'disabled' : '';
   const l = game.last, hitMe = l?.hit === me.name, turnName = esc(game.players[game.turn].name);
+  const takeThem = `<button class="main" data-do="take" ${off}>I took ${cards(game.due)}</button>`;
   let say;
   if (hitMe && !mine) say = `<h2>${l.drew ? `Draw ${l.drew} cards` : 'You miss a turn'}</h2><p>${esc(l.by)} played ${E.name(l.card)}${E.isWild(l.card) ? ' and called ' + E.COLOR_NAMES[l.color] : ''}. ${l.drew ? 'You miss this turn, so do not play a card.' : 'Do not play a card.'} ${turnName} plays ${game.players[game.turn].name === l.by ? 'again' : 'next'}.</p>${short > 0 ? `<p>Then add ${short === l.drew ? `those ${cards(short)}` : cards(short)} to your hand below.</p>` : ''}`;
   else if (short > 0) say = `<h2>${mine ? 'Your turn' : esc(game.players[game.turn].name) + "'s turn"}</h2><p>Add ${cards(short)} to your hand below${mine ? ' to get your advice' : ' while you wait'}.</p>`;
   else if (short < 0) say = `<h2>Check your hand</h2><p>You should hold ${cards(me.count)}, but ${seat.hand.length} are entered.${mine && game.drew ? ' You only draw one card a turn.' : ''}</p>`;
-  else if (!mine) say = `<h2>${esc(game.players[game.turn].name)}'s turn</h2><p>Your phone updates by itself.</p>`;
+  else if (!mine) say = `<h2>${esc(game.players[game.turn].name)}'s turn</h2><p>${game.due ? `They must stack or take ${cards(game.due)}. ` : ''}Your phone updates by itself.</p>`;
   else if (best === undefined) say = '<h2>Your turn</h2><p>Working out your best card…</p>';
+  else if (best?.move === 'draw') say = reasons(best) + `<button class="main" data-do="draw" ${off}>I drew a card</button>`;
+  else if (best?.move) say = reasons(best) + takeThem;
+  else if (game.due && best) say = reasons(best) + playIt(best, 'best', off) + takeThem.replace('main', 'gap');
+  else if (game.due) say = `<h2>Take ${cards(game.due)}</h2><p>You have nothing to stack, so you miss this turn.</p>` + takeThem;
   else if (best) say = reasons(best) + playIt(best, 'best', off) + (game.drew ? `<button class="gap" data-do="pass" ${off}>Pass instead</button>` : '');
   else if (game.drew) say = `<h2>Pass</h2><p>The card you drew does not fit.</p><button class="main gap" data-do="pass" ${off}>I passed</button>`;
   else say = `<h2>Draw one card</h2><p>Nothing in your hand can go on this.</p><button class="main gap" data-do="draw" ${off}>I drew a card</button>`;
@@ -318,13 +328,13 @@ function drawTable() {
 
   const c = ui.sel !== null ? seat.hand[ui.sel] : null;
   const notDrawn = c && game.drawn && c !== game.drawn;
-  const fits = c && mine && !short && !notDrawn && E.canPlay(c, seat.hand, game.top, game.color);
-  const blocked = !c || !mine || short || fits ? '' : notDrawn ? 'After drawing, you can only play the card you drew.' : c === 'wF' ? `You can only play this when you have no ${E.COLOR_NAMES[game.color]} cards.` : 'This does not go on the top discard.';
+  const fits = c && mine && !short && !notDrawn && E.legal(c, myState());
+  const blocked = !c || !mine || short || fits ? '' : game.due ? `You can't stack this. Stack a card that is allowed, or take the ${cards(game.due)}.` : notDrawn ? 'After drawing, you can only play the card you drew.' : c === 'wF' ? `You can only play this when you have no ${E.COLOR_NAMES[game.color]} cards.` : 'This does not go on the top discard.';
   const chosen = !c ? '' : `<div class="note"><h3>${cap(E.name(c))}</h3>${blocked && `<p>${blocked}</p>`}${fits && E.isWild(c) ? `<p>Play it and call a colour:</p>${colours('data-call', '', off)}` : ''}
     <div class="row gap">${fits && !E.isWild(c) ? `<button class="main" data-call="${c[0]}" ${off}>I played this</button>` : ''}<button data-do="remove">Take it out of my hand</button></div></div>`;
   const wrong = short && seat.hand.length ? `<p class="quiet gap">Is what you entered right? <button data-do="count" ${off}>I really hold ${cards(seat.hand.length)}</button></p>` : '';
   const hand = `<section><h2>Your hand</h2><p class="quiet">${short > 0 ? `${seat.hand.length} of ${me.count} cards entered.` : 'Only you can see this. Tap a card to play it or take it out.'}</p>
-    <div class="row" id="hand">${seat.hand.map((x, i) => card(x, (ui.sel ?? (best ? seat.hand.indexOf(best.card) : -1)) === i ? 'best' : '', `data-i="${i}"`)).join('')}</div>${chosen}${wrong}<p id="say" role="status">${message}</p></section>`;
+    <div class="row" id="hand">${seat.hand.map((x, i) => card(x, (ui.sel ?? (best?.card ? seat.hand.indexOf(best.card) : -1)) === i ? 'best' : '', `data-i="${i}"`)).join('')}</div>${chosen}${wrong}<p id="say" role="status">${message}</p></section>`;
   const add = `<section><h2>${short > 0 ? `Add ${cards(short)}` : 'Add a card'}</h2><div class="gap">${picker()}</div></section>`;
   return [top, hand + add + `<section class="piles-phone">${piles()}</section>`, game.color];
 }
@@ -422,14 +432,15 @@ const GAME = {
     try { await navigator.clipboard.writeText(link); message = 'Link copied. Send it to the other players.'; } catch { message = 'Send this link: ' + link; }
     draw();
   },
-  setup() { ui.setup = { top: null, color: 'r', turn: null }; ui.pick = 'r'; },
+  setup() { ui.setup = { rules: { ...game.rules }, top: null, color: 'r', turn: null }; ui.pick = 'r'; },
   fix() { ui.menu = false; ui.setup = { fix: true, top: game.top, color: game.color, turn: game.turn, dir: game.dir }; },
   cancel() { ui.setup = null; },
   dir() { ui.setup.dir = -ui.setup.dir; },
-  start() { const { top, color, turn } = ui.setup; tell({ do: 'start', top, color, turn }, () => { ui.setup = null; }); },
+  start() { const { top, color, turn, rules } = ui.setup; tell({ do: 'start', top, color, turn, rules }, () => { ui.setup = null; }); },
   savefix() { const { top, color, turn, dir } = ui.setup; tell({ do: 'fix', top, color, turn, dir }, () => { ui.setup = null; }); },
-  best(called) { const p = tableAdvice(); if (p) playCard(p.card, called || p.color); },
+  best(called) { const p = tableAdvice(); if (p?.card) playCard(p.card, called || p.color); },
   draw() { const note = noteTurn(); tell({ do: 'draw' }, () => keepTurn(note)); },
+  take() { const note = noteTurn(); tell({ do: 'take' }, () => keepTurn(note)); },
   pass() { const note = noteTurn(); tell({ do: 'pass' }, () => keepTurn(note)); },
   undo() { tell({ do: 'undo' }); },
   end() { ui.menu = false; tell({ do: 'end' }); },
@@ -449,7 +460,8 @@ function addCard(k) {
     editHand(next);
     ui.sel = null;
     message = '';
-    if (drew) tell({ do: 'draw' }, () => { keepTurn(note); message = `Counted ${E.name(k)} as the card you drew.`; });
+    const due = game.due;
+    if (drew) tell({ do: due ? 'take' : 'draw' }, () => { keepTurn(note); message = due ? `Counted you as taking ${cards(due)}. Add the rest.` : `Counted ${E.name(k)} as the card you drew.`; });
   }
 }
 
@@ -469,6 +481,7 @@ document.addEventListener('click', e => {
   else if (d.color) { if (ui.setup) ui.setup.color = d.color; else change({ color: d.color }); }
   else if (d.bestcall) (solo ? SOLO.sbest : GAME.best)(d.bestcall);
   else if (d.call) playCard(seat.hand[ui.sel], d.call);
+  else if (d.rule) ui.setup.rules[d.rule] = !ui.setup.rules[d.rule];
   else if (d.first) ui.setup.turn = +d.first;
   else if (d.n) change({ others: solo.others.map((n, i) => (i === +d.n ? Math.max(1, n + +d.d) : n)) });
   else if (d.i) {

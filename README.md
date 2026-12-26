@@ -40,11 +40,11 @@ In a shared game the server uses everyone's real cards, so it knows which colour
 
 If someone still has cards to enter, it guesses only the missing ones, and the phone says the advice is weaker.
 
-It never suggests drawing on purpose. That wins more against people who don't do it, but when everyone follows the advice nobody gains and rounds drag on. A round saved on 26 December 2026 has some of those suggestions: an `advice_chance` with no `advice_card`.
+In a shared game it can suggest drawing on purpose when that is clearly better, but not again until you have played three more cards. If everyone does it all the time, rounds drag on and nobody gains. In `turns`, that shows as an `advice_chance` with no `advice_card`.
 
 Measured at a few hundred mid-game moments, compared with the first version: using everyone's cards made each choice about 4 to 5% more likely to win the round, and 4 to 8% for wilds.
 
-Official rules. It does not cover challenging a wild draw four.
+Official rules, plus optional stacking chosen when a round is set up: +2 on +2, +4 on +4 and +4 on +2. A stacked +4 can be played whatever else you hold. One-phone mode has no stacking. In `turns`, someone taking a stack is a `take`. It does not cover challenging a wild draw four.
 
 ## Updates
 
