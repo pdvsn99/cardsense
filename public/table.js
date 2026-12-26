@@ -9,7 +9,7 @@
   const order = (c) => 'rygbw'.indexOf(c[0]) * 20 + '0123456789SRDWF'.indexOf(c[1]), sorted = (h) => h.slice().sort((p, q) => order(p) - order(q));
 
   // Kept on this device, so a reload carries on where it left off.
-  let S = { names: ['', ''], cam: '', code: '', tokens: [], layout: { axis: 'x', a: 0.4, b: 0.62 }, flip: false, rules: {}, first: 0, hands: [[], []], guesses: [], voice: 'jokes' };
+  let S = { names: ['', ''], cam: '', code: '', tokens: [], layout: { axis: 'x', a: 0.4, b: 0.62 }, flip: false, rules: {}, first: 0, hands: [[], []], guesses: [], rounds: [], voice: 'jokes' };
   try { const old = JSON.parse(localStorage.getItem(KEY)); if (old?.layout) S = { ...S, ...old }; } catch { /* start fresh */ }
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { /* private browsing */ } };
 
@@ -56,6 +56,7 @@
     } catch (e) { problem ??= e; }
     thinking = busy = false;
     if (problem) { fail(problem); if ([403, 404].includes(problem.status)) { S.code = ''; S.tokens = []; game = null; save(); fail(new Error('That game has ended. Start a new round.')); } }
+    keepScore();
     draw();
     if (game?.status === 'over' && saved !== game.id + game.v) { saved = game.id + game.v; keepRound(game.id); }
   }
@@ -88,6 +89,21 @@
   }
   // Points for the cards left in the loser's hand, by the official rules.
   const points = (c) => (E.isWild(c) ? 50 : /\d/.test(c[1]) ? +c[1] : 20);
+  // The winner of a round gets the points left in the other hand. Kept by round, so undoing
+  // the last card and playing it again doesn't count it twice.
+  const FULL = 500;
+  function keepScore() {
+    if (!game || S.rounds.some((x) => x.id === game.id && x.v === game.v)) return;
+    const kept = S.rounds.filter((x) => x.id !== game.id);
+    if (game.status === 'over' && game.winner) kept.push({ id: game.id, v: game.v, who: game.winner, points: S.hands[1 - S.names.indexOf(game.winner)].reduce((t, c) => t + points(c), 0) });
+    S.rounds = kept; save();
+  }
+  const scoreOf = (seat) => S.rounds.reduce((t, x) => t + (x.who === S.names[seat] ? x.points : 0), 0);
+  function scoreBox() {
+    if (!S.rounds.length) return '';
+    const best = scoreOf(0) >= scoreOf(1) ? 0 : 1, done = scoreOf(best) >= FULL, n = S.rounds.length;
+    return `<div class="note"><h2>${done ? `${name(best)} wins the game!` : 'Score so far'}</h2><p class="score">${[0, 1].map((x) => `<span>${name(x)} <b>${scoreOf(x)}</b></span>`).join('')}</p><p>After ${n} round${n > 1 ? 's' : ''}. The winner of a round gets the points left in the other hand. First to ${FULL} wins.</p><button data-do="zero">Start the score again</button></div>`;
+  }
   function lostWith() {
     const seat = 1 - S.names.indexOf(game.winner), left = S.hands[seat], total = left.reduce((t, c) => t + points(c), 0), short = game.players[seat].count - left.length;
     const more = { D: 2, F: 4 }[game.top[1]];
@@ -101,11 +117,11 @@
   let copied = false;
 
   // ---- What happened ----
-  const play = (seat, card, color) => change(async () => {
+  const play = (seat, card, color) => { if (busy) return; judge(seat, card); return change(async () => {
     const at = S.hands[seat].indexOf(card);
     if (at >= 0) S.hands[seat].splice(at, 1);
     await act(seat, { do: 'play', card, color: color || card[0], with: 1 - seat });
-  });
+  }); };
   const drew = (seat, cards) => change(async () => {
     for (const card of cards) {
       await act(seat, { do: 'draw' });
@@ -164,8 +180,8 @@
   // ---- Saying whose turn it is ----
   // The server has a nicer voice if it has been set up. Otherwise, or if that is slow,
   // the device's own voice is used. Browsers stay silent until the first tap, hence unlock().
-  let told = '', unlocked = false, speech = null, soon = 0, sound = null, source = null, latest = 0, plain = false;
-  const clips = new Map(), shush = () => { latest++; clearTimeout(soon); window.speechSynthesis?.cancel(); try { source?.stop(); } catch { /* not playing */ } };
+  let told = '', unlocked = false, speech = null, soon = 0, sound = null, source = null, talking = false, latest = 0, plain = false;
+  const clips = new Map(), shush = () => { latest++; talking = false; clearTimeout(soon); window.speechSynthesis?.cancel(); try { source?.stop(); } catch { /* not playing */ } };
   const unlock = () => {
     if (!unlocked) { unlocked = true; window.speechSynthesis?.speak(new SpeechSynthesisUtterance(' ')); const A = window.AudioContext || window.webkitAudioContext; if (A) sound = new A(); }
     if (sound && sound.state !== 'running') sound.resume().catch(() => {});
@@ -190,30 +206,69 @@
     if (S.voice === 'plain') return 0;
     // An ordinary turn is mostly plain, or the jokes would wear thin.
     if (kind === 'turn' && Math.random() < 0.6) return 0;
-    const jokes = Lines.LINES[kind].length - 1; used[kind] = ((used[kind] ?? Math.floor(Math.random() * jokes)) + 1) % jokes;
-    return used[kind] + 1;
+    const plainOnes = Lines.COMMENTS.includes(kind) ? 0 : 1, jokes = Lines.LINES[kind].length - plainOnes; used[kind] = ((used[kind] ?? Math.floor(Math.random() * jokes)) + 1) % jokes;
+    return used[kind] + plainOnes;
   };
-  async function talk(seat, kind, n = 0) {
+  // Speakers fall asleep between sentences and miss the start of the next one. A hiss too
+  // quiet to hear wakes them, and nothing is said until they have had time to.
+  const WAKE = 900;
+  function hiss() {
+    if (sound?.state !== 'running') return;
+    const b = sound.createBuffer(1, sound.sampleRate * 1.5, sound.sampleRate), d = b.getChannelData(0), h = sound.createBufferSource();
+    for (let i = 0; i < d.length; i++) d[i] = (Math.random() - 0.5) * 0.0008;
+    h.buffer = b; h.connect(sound.destination); h.start();
+  }
+  const playClip = (made) => new Promise((ok) => { source = sound.createBufferSource(); source.buffer = made; source.connect(sound.destination); source.onended = ok; source.start(); });
+  const readOut = (text) => new Promise((ok) => {
+    const v = window.speechSynthesis;
+    if (!v) return ok();
+    speech = new SpeechSynthesisUtterance(text); speech.lang = navigator.language || 'en-GB'; speech.onend = speech.onerror = ok; v.speak(speech);
+    setTimeout(ok, 9000);   // some browsers never say when they have finished
+  });
+  // Says one or more lines in a row: [[seat, kind, n], ...]. A newer call takes over.
+  async function talk(...parts) {
     shush();
-    const mine = latest, made = await Promise.race([clip(seat, kind, n), L.wait(4000)]);
-    if (mine !== latest) return;
-    // The pause is for computers whose sound takes a moment to wake up.
-    if (made && sound.state === 'running') {
-      source = sound.createBufferSource(); source.buffer = made; source.connect(sound.destination); source.start(sound.currentTime + 0.25);
-    } else if (window.speechSynthesis) {
-      speech = new SpeechSynthesisUtterance(Lines.line(kind, n, S.names[seat], S.names[1 - seat])); speech.lang = navigator.language || 'en-GB';
-      soon = setTimeout(() => window.speechSynthesis.speak(speech), 250);
+    const mine = latest, from = Date.now(), ready = parts.map((p) => Promise.race([clip(...p), L.wait(4000)]));
+    talking = true; hiss();
+    for (const [i, [seat, kind, n]] of parts.entries()) {
+      const made = await ready[i];
+      await L.wait(i ? 250 : Math.max(0, WAKE - (Date.now() - from)));
+      if (mine !== latest) return;
+      if (made && sound.state === 'running') await playClip(made); else await readOut(Lines.line(kind, n, S.names[seat], S.names[1 - seat]));
+      if (mine !== latest) return;
     }
+    talking = false;
+  }
+
+  // ---- Chipping in ----
+  let aside = null, turnAt = 0, nextAt = 0, chips = 0;
+  const chance = (p) => Math.random() < p;
+  const jokes = () => S.voice === 'jokes';
+  const comment = (seat, kind) => { if (jokes()) talk([seat, kind, pickLine(kind)]); };
+  // After a move: did they follow the advice? Said just before the next turn is called.
+  function judge(seat, card) {
+    const best = advice?.v === game.v ? advice.best?.card : null;
+    if (!best || S.hands[seat].length < 2) return;
+    if (card !== best ? chance(0.5) : chance(0.12)) aside = [seat, card !== best ? 'ignored' : 'agreed'];
+  }
+  // A turn has begun: a stray remark now and then, and teasing if it drags on.
+  function restTimer() { turnAt = Date.now(); chips = 0; nextAt = turnAt + (chance(0.2) ? 8000 : 22000 + Math.random() * 15000); }
+  function chipIn() {
+    const now = Date.now();
+    if (!jokes() || !playing() || busy || ask || talking || document.hidden || $('pop').open || !turnAt || now < nextAt || chips >= 3 || !last || now - last.got > 8000) return;
+    chips++; nextAt = now + 35000 + Math.random() * 30000;
+    comment(game.turn, now - turnAt > 20000 ? 'slow' : 'chat');
   }
   function sayTurn() {
     if (busy || !game || !(playing() || game.winner)) return;
     const over = !playing(), l = game.last, again = l?.type === 'play' && l.seat === game.turn, key = over ? 'over' + game.id : [game.id, game.turn, again && l.id].join();
     if (key === told) return;
-    const first = !told; told = key;
+    const first = !told, extra = over ? null : aside; told = key; aside = null; restTimer();
     // Don't announce an old win again after a reload.
     if (S.voice === 'off' || (over && first)) return;
     const kind = S.voice === 'plain' && !over ? (again ? 'again' : 'turn') : Lines.mood(game);
-    talk(over ? S.names.indexOf(game.winner) : game.turn, kind, pickLine(kind));
+    const say = [over ? S.names.indexOf(game.winner) : game.turn, kind, pickLine(kind)];
+    if (extra && jokes()) talk([...extra, pickLine(extra[1])], say); else talk(say);
   }
 
   // ---- Drawing the screen ----
@@ -282,7 +337,7 @@
     setup.now = now; setup.saw = mid.slice(0, 1); setup.use = top; setup.useColor = color;
     $('top').className = ''; $('top').style.setProperty('--play', '#171717');
     put('top', `<span class="big">${over ? (game.winner ? esc(game.winner) + ' wins!' : 'Round ended') : 'Set up the table'}</span><span class="row" style="margin:0">${over && game.canUndo ? '<button data-do="undo">Undo last card</button>' : ''}<button data-do="leave">Change players or camera</button></span>`);
-    put('say', `${over ? (game.winner ? lostWith() : '') + camScore() + '<h2>Next round</h2>' : ''}<p>Deal 7 cards each, face up and side by side. Put the first discard in the middle. Move the lines so each hand is on its own side.</p>
+    put('say', `${over && game.winner ? lostWith() : ''}${scoreBox()}${over ? camScore() + '<h2>Next round</h2>' : ''}<p>Deal 7 cards each, face up and side by side. Put the first discard in the middle. Move the lines so each hand is on its own side.</p>
       <h2>${top ? 'First discard: ' + E.name(top) : 'I can\'t see the first discard yet'}</h2><div class="row">${mid.length > 1 && !setup.top ? '<span>More than one card is in the middle, so check this.</span>' : ''}<button data-do="top">${top ? 'Change it' : 'Pick it'}</button></div>
       ${top && E.isWild(top) ? `<p>Which colour is in play?</p><div class="row ask">${colours('data-start')}</div>${color ? `<p>${cap(E.COLOR_NAMES[color])} is in play.</p>` : ''}` : ''}
       <h2>Who goes first?</h2><div class="row">${[0, 1].map((s) => `<button data-first="${s}" aria-pressed="${S.first === s}">${name(s)}</button>`).join('')}</div>
@@ -356,16 +411,17 @@
     if (!ask) return;
     const cards = ask.cards || [ask.card], open = waiting(ask.type, ask.seat);
     if (open && same(open.guessed, cards)) open.answer = 'no'; else { note(ask.type, ask.seat, cards, 'no', null, askSure); S.guesses.at(-1).open = true; }
-    refused = JSON.stringify(ask); ask = null; save(); draw();
+    refused = JSON.stringify(ask); ask = null; save(); draw(); if (chance(0.6)) comment(game.turn, 'refused');
   };
   const DO = {
     yes: () => answer(), no: refuse, take: () => took(game.turn, []), keep: () => change(() => act(game.turn, { do: 'pass' })),
-    undo: () => { const g = S.guesses.at(-1); if (g?.answer === 'yes' && g.after === game.v && g.type !== 'pick') Object.assign(g, { answer: 'undone', actual: null, open: true }); change(() => act(0, { do: 'undo' })); },
+    undo: () => { const g = S.guesses.at(-1); if (g?.answer === 'yes' && g.after === game.v && g.type !== 'pick') Object.assign(g, { answer: 'undone', actual: null, open: true }); if (chance(0.6)) aside = [game.turn, 'undone']; change(() => act(0, { do: 'undo' })); },
     copy: async () => { try { await navigator.clipboard.writeText('CardSense camera: ' + JSON.stringify(S.guesses)); copied = true; draw(); } catch { fail('Could not copy. Try again.'); } },
     again: () => change(async () => {}), menu: fixMenu, close, start, turn: () => fix({ turn: hint?.seat ?? 1 - game.turn }),
     top: () => popup('What is the first discard?', '', (c) => { close(); setup.top = c; setup.color = null; draw(); }),
     axis: () => { S.layout.axis = S.layout.axis === 'x' ? 'y' : 'x'; save(); draw(); }, flip: () => { S.flip = !S.flip; save(); draw(); },
-    voice: () => { S.voice = { jokes: 'plain', plain: 'off', off: 'jokes' }[S.voice] || 'jokes'; save(); if (S.voice === 'off') shush(); else { const kind = S.voice === 'plain' ? 'turn' : Lines.mood(game); talk(game.turn, kind, pickLine(kind)); } draw(); },
+    zero: () => { if (confirm('Set both scores back to 0?')) { S.rounds = []; save(); draw(); } },
+    voice: () => { S.voice = { jokes: 'plain', plain: 'off', off: 'jokes' }[S.voice] || 'jokes'; save(); if (S.voice === 'off') shush(); else { const kind = S.voice === 'plain' ? 'turn' : Lines.mood(game); talk([game.turn, kind, pickLine(kind)]); } draw(); },
     leave: () => { watching?.stop(); watching = null; $('board').hidden = true; $('connect').hidden = false; },
   };
   document.addEventListener('click', (e) => {
@@ -399,13 +455,14 @@
     const names = [$('n0').value.trim(), $('n1').value.trim()], cam = $('cam').value.trim().toUpperCase();
     if (!names[0] || !names[1]) return fail('Type both names.');
     if (names[0].toLowerCase() === names[1].toLowerCase()) return fail('The two names must be different.');
+    if ([...names].sort().join('\n') !== [...S.names].sort().join('\n')) S.rounds = [];
     if (names.join('\n') !== S.names.join('\n')) Object.assign(S, { names, code: '', tokens: [], hands: [[], []] }), game = null;
     S.cam = cam; save(); $('go').disabled = true;
     try { await connect(); } catch (err) { fail(err); }
     $('go').disabled = false;
   };
   document.addEventListener('visibilitychange', () => { if (!document.hidden && watching) navigator.wakeLock?.request('screen').catch(() => {}); });
-  setInterval(() => { if (!busy) draw(); }, 2000);
+  setInterval(() => { if (!busy) draw(); chipIn(); }, 2000);
   $('n0').value = S.names[0]; $('n1').value = S.names[1]; $('cam').value = S.cam;
   if (S.code && S.cam) connect().catch(fail);
 })();

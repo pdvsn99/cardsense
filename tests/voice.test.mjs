@@ -23,7 +23,7 @@ test('only players get the voice, and each sentence is made once', async () => {
     assert.equal((await ask({ text: 'something else' })).audio.toString(), 'sound');
     await ask({ kind: 'win' });
     assert.deepEqual(made, ["It's your turn, Paul.", 'The winner is Paul.']);
-    await store.setJSON('made-' + new Date().toISOString().slice(0, 10), { n: 150 });
+    await store.setJSON('made-' + new Date().toISOString().slice(0, 10), { n: 200 });
     assert.equal((await ask({ kind: 'win' })).status, 200);
     assert.equal((await ask({}, { ...env, ELEVENLABS_VOICE: 'other' })).status, 429);
   } finally { await stop(); }
@@ -43,5 +43,5 @@ test('the line fits what just happened, and always ends by naming the right play
   assert.equal(g({ players: [{ count: 5 }, { count: 1 }] }), 'danger');
   assert.equal(g({ players: [{ count: 1 }, { count: 5 }] }), 'last');
   assert.equal(g({ players: [{ count: 12 }, { count: 5 }] }), 'big');
-  for (const [kind, list] of Object.entries(lines.LINES)) list.forEach((_, n) => assert.match(lines.line(kind, n, 'Paul', 'Taylor'), /Paul\.$/));
+  for (const [kind, list] of Object.entries(lines.LINES)) if (!lines.COMMENTS.includes(kind)) list.forEach((_, n) => assert.match(lines.line(kind, n, 'Paul', 'Taylor'), /Paul\.$/));
 });
