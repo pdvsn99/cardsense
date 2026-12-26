@@ -50,7 +50,7 @@
       throw new Error(e.name === 'NotAllowedError' ? 'The camera is blocked. Allow it for this page in the browser settings, then try again.' : 'The camera could not start: ' + e.message);
     }
     filming = true; video.srcObject = stream;
-    $('start').hidden = true; $('live').hidden = $('teach').hidden = false; learn();
+    $('start').hidden = true; $('live').hidden = $('teach').hidden = $('dim').hidden = false; learn();
     await video.play();
     stayAwake(); document.addEventListener('visibilitychange', () => { if (!document.hidden) { stayAwake(); video.play().catch(() => {}); } });
     readLoop();
@@ -62,16 +62,37 @@
   }
   async function stayAwake() { try { await navigator.wakeLock?.request('screen'); } catch { /* the phone may still dim */ } }
 
+  // Reading the cards is hard work for the phone. While nothing moves it only reads now and
+  // then, and goes back to full speed for a few seconds as soon as something does.
+  const small = document.createElement('canvas'), glance = small.getContext('2d', { willReadFrequently: true });
+  small.width = small.height = 160;
+  let still = null, movedAt = 0, readAt = 0;
+  function needsReading() {
+    glance.drawImage(video, 0, 0, 160, 160);
+    const now = glance.getImageData(0, 0, 160, 160).data;
+    if (CardWatcher.moved(still, now)) { still = now; movedAt = Date.now(); }
+    return Date.now() - movedAt < 4000 || Date.now() - readAt > 1500;
+  }
+
+  // The screen uses a lot of power too, so it goes black once the other screen is watching.
+  let touched = Date.now();
+  const dark = (yes) => { $('dark').hidden = !yes; if (!yes) { touched = Date.now(); if (seen) show(seen); } };
+  document.addEventListener('pointerdown', () => { touched = Date.now(); });
+  $('dark').onclick = () => dark(false);
+  $('dim').onclick = () => dark(true);
+
   async function readLoop() {
     for (;; await wait(200)) {
       const w = video.videoWidth, h = video.videoHeight;
-      if (document.hidden || !w) continue;
+      if (document.hidden || !w || !needsReading()) continue;
+      readAt = Date.now();
       const k = Math.min(1, 1920 / Math.max(w, h));
       frame.width = Math.round(w * k); frame.height = Math.round(h * k);
       look.drawImage(video, 0, 0, frame.width, frame.height);
       raw = CardReader.read(look.getImageData(0, 0, frame.width, frame.height), known, { smallest: 60 });
       const at = Date.now();
-      show({ w: frame.width, h: frame.height, at, cards: raw.map((c) => ({ card: c.card, color: c.color || 'w', x: Math.round(c.x), y: Math.round(c.y), size: Math.round(c.size), like: +c.score.toFixed(2), lead: +c.sure.toFixed(2) })) });
+      const next = { w: frame.width, h: frame.height, at, cards: raw.map((c) => ({ card: c.card, color: c.color || 'w', x: Math.round(c.x), y: Math.round(c.y), size: Math.round(c.size), like: +c.score.toFixed(2), lead: +c.sure.toFixed(2) })) };
+      if ($('dark').hidden) show(next); else seen = next;
       if (pipe?.readyState === 'open' && pipe.bufferedAmount < 1e5) pipe.send(JSON.stringify(seen));
     }
   }
@@ -80,6 +101,7 @@
     let answered = '', last = 0;
     for (;; await wait(1200)) {
       const linked = pipe?.readyState === 'open';
+      if (linked && $('dark').hidden && $('lesson').hidden && Date.now() - touched > 30000) dark(true);
       say(linked ? 'Your other screen is watching.' : 'Type this code on the shared tablet.');
       // Once the two are linked, the server is only needed now and then, in case the screen reloads.
       if (document.hidden || (linked && Date.now() - last < 8000)) continue;
@@ -97,8 +119,10 @@
     const mine = pc = new RTCPeerConnection();
     mine.ondatachannel = (e) => { pipe = e.channel; pipe.onmessage = (m) => { if (m.data === 'picture') sendPicture(e.channel); }; };
     await mine.setRemoteDescription({ type: 'offer', sdp: ask.sdp });
-    const stream = video.srcObject; mine.addTrack(stream.getVideoTracks()[0], stream);
+    const stream = video.srcObject; const out = mine.addTrack(stream.getVideoTracks()[0], stream);
     await mine.setLocalDescription(await mine.createAnswer());
+    // The other screen only needs a modest picture. The cards are read here, from the full one.
+    try { const p = out.getParameters(); Object.assign(p.encodings[0], { maxFramerate: 12, maxBitrate: 1.2e6, scaleResolutionDownBy: 1.5 }); await out.setParameters(p); } catch { /* older browsers send the full picture */ }
     await gathered(mine);
     await api({ do: 'answer', id: ask.id, sdp: mine.localDescription.sdp });
   }

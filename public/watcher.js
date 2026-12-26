@@ -79,6 +79,23 @@
     return null;
   }
 
-  const api = { settle, notice, minus, sideOf };
+  // Has anything moved between two small pictures (RGBA pixels)? A change in the light
+  // over the whole table doesn't count.
+  function moved(p, q) {
+    if (!p || !q || p.length !== q.length) return true;
+    const n = p.length / 4, d = new Float32Array(n);
+    let mean = 0;
+    for (const k of [0, 1, 2]) {
+      mean = 0;
+      for (let i = 0; i < n; i++) mean += q[i * 4 + k] - p[i * 4 + k];
+      mean /= n;
+      for (let i = 0; i < n; i++) d[i] = Math.max(d[i], Math.abs(q[i * 4 + k] - p[i * 4 + k] - mean));
+    }
+    let spots = 0;
+    for (const x of d) if (x > 24) spots++;
+    return spots >= 4;
+  }
+
+  const api = { moved, settle, notice, minus, sideOf };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.CardWatcher = api;
 })(typeof self !== 'undefined' ? self : this);
