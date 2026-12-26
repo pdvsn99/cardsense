@@ -86,6 +86,13 @@
     if (same(open.guessed, cards)) open.answer = 'yes';
     open.actual = cards; delete open.open; save();
   }
+  // Points for the cards left in the loser's hand, by the official rules.
+  const points = (c) => (E.isWild(c) ? 50 : /\d/.test(c[1]) ? +c[1] : 20);
+  function lostWith() {
+    const seat = 1 - S.names.indexOf(game.winner), left = S.hands[seat], total = left.reduce((t, c) => t + points(c), 0), short = game.players[seat].count - left.length;
+    const more = { D: 2, F: 4 }[game.top[1]];
+    return `<div class="note"><h2>${name(seat)} is left with ${total} point${total === 1 ? '' : 's'}</h2>${shown(left)}<p>${short > 0 ? `${many(short)} not counted, because I haven't seen ${short > 1 ? 'them' : 'it'}. ` : ''}${more ? `The last card was a +${more}, so by the official rules ${name(seat)} draws ${more} more, and those count too. ` : ''}Numbers count as they are, skip, reverse and +2 are 20, wilds are 50.</p></div>`;
+  }
   function camScore() {
     const g = S.guesses.filter((x) => x.type !== 'start'), right = g.filter((x) => x.answer === 'yes').length, wrong = g.filter((x) => x.answer === 'no' || x.answer === 'undone'), missed = g.filter((x) => x.answer === 'missed').length;
     const mix = wrong.filter((x) => x.guessed.length && x.actual?.length).map((x) => `${list(x.guessed)} was really ${list(x.actual)}`);
@@ -214,6 +221,7 @@
   const label = (c) => cap(E.name(c)), cls = (c) => c[0] + (c === 'wW' ? ' wild' : '');
   const cardB = (c, data, extra = '') => `<button class="card ${cls(c)} ${extra}" aria-label="${label(c)}" ${data}>${face(c)}</button>`;
   const cardP = (c) => `<span class="card large ${cls(c)}" role="img" aria-label="${label(c)}">${face(c)}</span>`;
+  const shown = (cs) => `<div class="cards">${sorted(cs).map((c) => `<span class="card ${cls(c)}" role="img" aria-label="${label(c)}">${face(c)}</span>`).join('')}</div>`;
   const colours = (data, on) => E.COLORS.map((c) => `<button class="${c} ${on === c ? 'pick' : ''}" ${data}="${c}">${cap(E.COLOR_NAMES[c])}${on === c ? ' (best)' : ''}</button>`).join('');
   // Only touches the page when something changed, so taps are never lost.
   const put = (id, html) => { const el = $(id); if (el.was !== html) { const f = document.activeElement?.dataset, k = el.contains(document.activeElement) && Object.keys(f || {})[0]; el.innerHTML = el.was = html; if (k) el.querySelector(`[data-${k}="${CSS.escape(f[k])}"]`)?.focus(); } };
@@ -222,10 +230,10 @@
     const a = ask, who = name(a.seat);
     if (a.type === 'play') {
       const wild = E.isWild(a.card), best = advice?.best?.card === a.card ? advice.best.color : null;
-      return `<div class="ask"><h2>${who} played ${E.name(a.card)}?</h2><div class="row">${wild ? `<p style="width:100%">Tap the colour they called:</p>${colours('data-call', best)}` : '<button data-do="yes">Yes</button>'}<button class="no" data-do="no">No</button></div></div>`;
+      return `<div class="ask"><h2>${who} played this?</h2>${shown([a.card])}<div class="row">${wild ? `<p style="width:100%">Tap the colour they called:</p>${colours('data-call', best)}` : '<button data-do="yes">Yes</button>'}<button class="no" data-do="no">No</button></div></div>`;
     }
     const does = { draw: 'drew', take: 'took', pick: game.last?.type === 'play' && game.last.drew ? 'picked up' : 'also has' }[a.type];
-    return `<div class="ask"><h2>${who} ${does} ${list(a.cards)}?</h2>${a.tooMany ? '<p>There are more new cards than expected. Check these are the right ones.</p>' : ''}<div class="row"><button data-do="yes">Yes</button><button class="no" data-do="no">No</button></div></div>`;
+    return `<div class="ask"><h2>${who} ${does} ${a.cards.length > 1 ? 'these' : 'this'}?</h2>${shown(a.cards)}${a.tooMany ? '<p>There are more new cards than expected. Check these are the right ones.</p>' : ''}<div class="row"><button data-do="yes">Yes</button><button class="no" data-do="no">No</button></div></div>`;
   }
   function remark() {
     const h = hint, who = h && name(h.seat);
@@ -274,7 +282,7 @@
     setup.now = now; setup.saw = mid.slice(0, 1); setup.use = top; setup.useColor = color;
     $('top').className = ''; $('top').style.setProperty('--play', '#171717');
     put('top', `<span class="big">${over ? (game.winner ? esc(game.winner) + ' wins!' : 'Round ended') : 'Set up the table'}</span><span class="row" style="margin:0">${over && game.canUndo ? '<button data-do="undo">Undo last card</button>' : ''}<button data-do="leave">Change players or camera</button></span>`);
-    put('say', `${over ? camScore() + '<h2>Next round</h2>' : ''}<p>Deal 7 cards each, face up and side by side. Put the first discard in the middle. Move the lines so each hand is on its own side.</p>
+    put('say', `${over ? (game.winner ? lostWith() : '') + camScore() + '<h2>Next round</h2>' : ''}<p>Deal 7 cards each, face up and side by side. Put the first discard in the middle. Move the lines so each hand is on its own side.</p>
       <h2>${top ? 'First discard: ' + E.name(top) : 'I can\'t see the first discard yet'}</h2><div class="row">${mid.length > 1 && !setup.top ? '<span>More than one card is in the middle, so check this.</span>' : ''}<button data-do="top">${top ? 'Change it' : 'Pick it'}</button></div>
       ${top && E.isWild(top) ? `<p>Which colour is in play?</p><div class="row ask">${colours('data-start')}</div>${color ? `<p>${cap(E.COLOR_NAMES[color])} is in play.</p>` : ''}` : ''}
       <h2>Who goes first?</h2><div class="row">${[0, 1].map((s) => `<button data-first="${s}" aria-pressed="${S.first === s}">${name(s)}</button>`).join('')}</div>
