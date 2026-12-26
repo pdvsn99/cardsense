@@ -71,7 +71,7 @@
       look.drawImage(video, 0, 0, frame.width, frame.height);
       raw = CardReader.read(look.getImageData(0, 0, frame.width, frame.height), known, { smallest: 60 });
       const at = Date.now();
-      show({ w: frame.width, h: frame.height, at, cards: raw.map((c) => ({ card: c.card, color: c.color || 'w', x: Math.round(c.x), y: Math.round(c.y), size: Math.round(c.size) })) });
+      show({ w: frame.width, h: frame.height, at, cards: raw.map((c) => ({ card: c.card, color: c.color || 'w', x: Math.round(c.x), y: Math.round(c.y), size: Math.round(c.size), like: +c.score.toFixed(2), lead: +c.sure.toFixed(2) })) });
       if (pipe?.readyState === 'open' && pipe.bufferedAmount < 1e5) pipe.send(JSON.stringify(seen));
     }
   }

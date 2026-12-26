@@ -13,7 +13,7 @@ The phones share the top discard, whose turn it is, the direction and how many c
 
 ## Saved rounds
 
-When a round ends, it is saved in Supabase: player names, every move, the hands, what the app advised and who won. The website can add rounds but not read them. Rounds are not saved in one-phone mode, or if someone leaves partway through.
+When a round ends, it is saved in Supabase: player names, every move, the hands, what the app advised and who won. With a camera, it also saves each thing the camera noticed, whether the players agreed, and what it really was (`camera_guesses`); never pictures. The website can add rounds but not read them. Rounds are not saved in one-phone mode, or if someone leaves partway through.
 
 The server needs `ROUND_SECRET` set in Netlify. Only its fingerprint is stored in Supabase.
 

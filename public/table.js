@@ -9,12 +9,12 @@
   const order = (c) => 'rygbw'.indexOf(c[0]) * 20 + '0123456789SRDWF'.indexOf(c[1]), sorted = (h) => h.slice().sort((p, q) => order(p) - order(q));
 
   // Kept on this device, so a reload carries on where it left off.
-  let S = { names: ['', ''], cam: '', code: '', tokens: [], layout: { axis: 'x', a: 0.4, b: 0.62 }, flip: false, rules: {}, first: 0, hands: [[], []] };
+  let S = { names: ['', ''], cam: '', code: '', tokens: [], layout: { axis: 'x', a: 0.4, b: 0.62 }, flip: false, rules: {}, first: 0, hands: [[], []], guesses: [] };
   try { const old = JSON.parse(localStorage.getItem(KEY)); if (old?.layout) S = { ...S, ...old }; } catch { /* start fresh */ }
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { /* private browsing */ } };
 
   let game = null, advice = null, thinking = false, busy = false, watching = null, last = null, readings = [], linkSays = '';
-  let ask = null, askedAt = 0, goneAt = 0, refused = '', hint = null, hintAt = 0, setup = { top: null, color: null }, saved = '';
+  let ask = null, askSure = {}, askedAt = 0, goneAt = 0, refused = '', hint = null, hintAt = 0, setup = { top: null, color: null }, saved = '';
   const playing = () => game?.status === 'playing', name = (seat) => esc(S.names[seat]);
   const fail = (e) => { $('error').textContent = e ? e.message || String(e) : ''; $('error').hidden = !e; };
 
@@ -60,9 +60,38 @@
     if (game?.status === 'over' && saved !== game.id + game.v) { saved = game.id + game.v; keepRound(game.id); }
   }
   // Previews of the site can't save rounds, so stay quiet about it.
-  async function keepRound(id, tries = 3) {
-    try { await send({ do: 'log', token: S.tokens[0], id, turns: [] }); } catch (e) { if (tries > 1 && !(e.status < 500)) setTimeout(() => keepRound(id, tries - 1), 15000); }
+  async function keepRound(id, tries = 3, guesses = S.guesses) {
+    try { await send({ do: 'log', token: S.tokens[0], id, turns: [], guesses }); } catch (e) { if (tries > 1 && !(e.status < 500)) setTimeout(() => keepRound(id, tries - 1, guesses), 15000); }
   }
+
+  // ---- Keeping score of the camera ----
+  // Every guess is noted with what the players said, and saved with the round.
+  // open: a guess that was wrong, waiting to hear what the card really was.
+  const same = (p, q) => sorted(p).join() === sorted(q).join();
+  function note(type, seat, guessed, answer, actual, how = {}) {
+    S.guesses.push({ v: game?.v ?? 0, seat, type, guessed, answer, actual, ...how }); save();
+  }
+  // How sure the camera was, for the least sure of these cards.
+  function sureness(cards) {
+    const all = cards.map((card) => { const hits = fresh().flatMap((r) => r.cards.filter((c) => c.card === card && c.like)); const mean = (k) => hits.reduce((t, c) => t + c[k], 0) / hits.length; return hits.length ? [mean('like'), mean('lead')] : null; }).filter(Boolean);
+    if (!all.length) return {};
+    const [likeness, margin] = all.sort((p, q) => p[1] - q[1])[0].map((n) => Math.round(n * 100) / 100);
+    return { likeness, margin };
+  }
+  const waiting = (type, seat) => S.guesses.findLast((g) => g.open && g.type === type && g.seat === seat && (g.v === game.v || g.answer === 'undone'));
+  // A move entered by hand: either it puts a wrong guess right, or the camera missed it.
+  function byHand(type, seat, cards) {
+    const open = waiting(type, seat);
+    if (!open) return note(type, seat, [], 'missed', cards);
+    if (same(open.guessed, cards)) open.answer = 'yes';
+    open.actual = cards; delete open.open; save();
+  }
+  function camScore() {
+    const g = S.guesses.filter((x) => x.type !== 'start'), right = g.filter((x) => x.answer === 'yes').length, wrong = g.filter((x) => x.answer === 'no' || x.answer === 'undone'), missed = g.filter((x) => x.answer === 'missed').length;
+    const mix = wrong.filter((x) => x.guessed.length && x.actual?.length).map((x) => `${list(x.guessed)} was really ${list(x.actual)}`);
+    return `<div class="note"><h2>How the camera did</h2><p>Right ${right}, wrong ${wrong.length}, missed ${missed}.${mix.length ? ' ' + cap(mix.join('; ')) + '.' : ''}</p><button data-do="copy">${copied ? 'Copied' : 'Copy the details'}</button></div>`;
+  }
+  let copied = false;
 
   // ---- What happened ----
   const play = (seat, card, color) => change(async () => {
@@ -87,6 +116,7 @@
     if (hand.length > count || (hand.length < had && had === count && hand.length)) await act(seat, { do: 'count', count: hand.length });
     S.hands[seat] = hand;
   });
+  const right = (type, seat, guessed, actual, then) => { note(type, seat, guessed, guessed.length ? 'no' : 'missed', actual); then(); };
   const fix = (o) => change(() => act(0, { do: 'fix', top: game.top, color: game.color, turn: game.turn, dir: game.dir, ...o }));
 
   // ---- Watching the table ----
@@ -112,7 +142,7 @@
     const n = W.notice(g, now), key = JSON.stringify(n);
     if (n && n.type !== 'hint') {
       goneAt = 0;
-      if (key !== refused && JSON.stringify(ask) !== key) { ask = n; askedAt = Date.now(); }
+      if (key !== refused && JSON.stringify(ask) !== key) { ask = n; askSure = sureness(n.cards || [n.card]); askedAt = Date.now(); }
       if (key !== refused) refused = '';
     } else if (ask) {
       // Keep the question up for a moment, so it doesn't vanish under a finger.
@@ -209,10 +239,10 @@
     const now = steady(), over = game?.status === 'over', y = S.layout.axis === 'y';
     const mid = [...new Set(now?.[2] || [])], top = setup.top || mid[0], color = top && (E.isWild(top) ? setup.color : top[0]);
     const tooMany = [0, 1].filter((s) => now && now[s].length > 7);
-    setup.now = now; setup.use = top; setup.useColor = color;
+    setup.now = now; setup.saw = mid.slice(0, 1); setup.use = top; setup.useColor = color;
     $('top').className = ''; $('top').style.setProperty('--play', '#171717');
     put('top', `<span class="big">${over ? (game.winner ? esc(game.winner) + ' wins!' : 'Round ended') : 'Set up the table'}</span><span class="row" style="margin:0">${over && game.canUndo ? '<button data-do="undo">Undo last card</button>' : ''}<button data-do="leave">Change players or camera</button></span>`);
-    put('say', `${over ? '<h2>Next round</h2>' : ''}<p>Deal 7 cards each, face up and side by side. Put the first discard in the middle. Move the lines so each hand is on its own side.</p>
+    put('say', `${over ? camScore() + '<h2>Next round</h2>' : ''}<p>Deal 7 cards each, face up and side by side. Put the first discard in the middle. Move the lines so each hand is on its own side.</p>
       <h2>${top ? 'First discard: ' + E.name(top) : 'I can\'t see the first discard yet'}</h2><div class="row">${mid.length > 1 && !setup.top ? '<span>More than one card is in the middle, so check this.</span>' : ''}<button data-do="top">${top ? 'Change it' : 'Pick it'}</button></div>
       ${top && E.isWild(top) ? `<p>Which colour is in play?</p><div class="row ask">${colours('data-start')}</div>${color ? `<p>${cap(E.COLOR_NAMES[color])} is in play.</p>` : ''}` : ''}
       <h2>Who goes first?</h2><div class="row">${[0, 1].map((s) => `<button data-first="${s}" aria-pressed="${S.first === s}">${name(s)}</button>`).join('')}</div>
@@ -238,23 +268,23 @@
   function cardMenu(seat, card) {
     const ok = seat === game.turn && S.hands[seat].length === game.players[seat].count && E.legal(card, { hand: S.hands[seat], top: game.top, color: game.color, due: game.due, rules: game.rules });
     const without = () => { const h = S.hands[seat].slice(); h.splice(h.indexOf(card), 1); return h; };
-    popup(`${name(seat)}'s ${E.name(card)}`, `<div class="row">${ok ? '<button class="main" data-do="playcard">They played it</button>' : ''}<button data-do="drop">Take it out of the hand</button></div><p>Or tap what the card really is:</p>`, (c) => { close(); setHand(seat, [...without(), c]); });
-    menu = { playcard: () => withColour(card, (c) => play(seat, card, c)), drop: () => { close(); setHand(seat, without()); } };
+    popup(`${name(seat)}'s ${E.name(card)}`, `<div class="row">${ok ? '<button class="main" data-do="playcard">They played it</button>' : ''}<button data-do="drop">Take it out of the hand</button></div><p>Or tap what the card really is:</p>`, (c) => { close(); right('hand', seat, [card], [c], () => setHand(seat, [...without(), c])); });
+    menu = { playcard: () => withColour(card, (c) => { byHand('play', seat, [card]); play(seat, card, c); }), drop: () => { close(); right('hand', seat, [card], [], () => setHand(seat, without())); } };
   }
   function addCard(seat) {
     const short = game.players[seat].count - S.hands[seat].length, draws = seat === game.turn && !short && !game.due && (!game.drew || game.rules.until);
-    popup(draws ? `Which card did ${name(seat)} draw?` : `Which card is missing from ${name(seat)}'s hand?`, draws ? '<div class="row"><button data-do="missed">They already had it, it was missed</button></div>' : '', (c) => { close(); if (draws && !menu.had) drew(seat, [c]); else if (short > 0) picked(seat, [c]); else setHand(seat, [...S.hands[seat], c]); });
+    popup(draws ? `Which card did ${name(seat)} draw?` : `Which card is missing from ${name(seat)}'s hand?`, draws ? '<div class="row"><button data-do="missed">They already had it, it was missed</button></div>' : '', (c) => { close(); if (draws && !menu.had) { byHand('draw', seat, [c]); drew(seat, [c]); } else if (short > 0) { byHand('pick', seat, [c]); picked(seat, [c]); } else right('hand', seat, [], [c], () => setHand(seat, [...S.hands[seat], c])); });
     menu = { missed: () => { menu.had = true; $('pop').querySelector('h2').textContent = `Which card is missing from ${name(seat)}'s hand?`; $('pop').querySelector('[data-do=missed]').hidden = true; } };
   }
   let menu = {};
   function fixMenu() {
     popup('Fix something', `<p>To change a hand, tap one of its cards, or + to add one.</p><div class="row"><button data-do="fixtop">Change the top card</button><button data-do="fixturn">It is ${name(1 - game.turn)}'s turn</button><button data-do="end">End the round</button></div>`);
-    menu = { fixtop: () => popup('What is the top card?', '', (c) => withColour(c, (color) => fix({ top: c, color }))), fixturn: () => { close(); fix({ turn: 1 - game.turn }); }, end: () => { close(); change(() => act(0, { do: 'end' })); } };
+    menu = { fixtop: () => popup('What is the top card?', '', (c) => withColour(c, (color) => right('top', null, [game.top], [c], () => fix({ top: c, color })))), fixturn: () => { close(); fix({ turn: 1 - game.turn }); }, end: () => { close(); change(() => act(0, { do: 'end' })); } };
   }
 
   // ---- Taps ----
   async function start() {
-    const { now, use, useColor } = setup;
+    const { now, saw, use, useColor } = setup, how = [now[0], now[1], saw].map(sureness);
     await change(async () => {
       if (!S.code) {
         const made = await send({ do: 'create', name: S.names[0] }), joined = await send({ do: 'join', code: made.game.code, name: S.names[1] });
@@ -262,13 +292,37 @@
       }
       game = (await send({ do: 'see', token: S.tokens[0] })).game;
       await act(0, { do: 'start', top: use, color: useColor, turn: S.first, rules: S.rules });
-      S.hands = [now[0], now[1]]; setup = { top: null, color: null }; save();
+      S.hands = [now[0], now[1]]; S.guesses = []; copied = false;
+      for (const s of [0, 1]) note('start', s, now[s], 'yes', null, how[s]);
+      note('top', null, saw, saw.length && same(saw, [use]) ? 'yes' : saw.length ? 'no' : 'missed', [use], how[2]);
+      setup = { top: null, color: null }; save();
     });
   }
-  const answer = (color) => { const a = ask; if (!a || Date.now() - askedAt < 350) return; if (a.type === 'play') play(a.seat, a.card, color); else ({ draw: drew, take: took, pick: picked })[a.type](a.seat, a.cards); };
+  const answer = async (color) => {
+    const a = ask;
+    if (!a || Date.now() - askedAt < 350) return;
+    const cards = a.cards || [a.card], v = game.v, open = waiting(a.type, a.seat);
+    let mine = open;
+    if (open) { open.actual = cards; delete open.open; }
+    if (open && same(open.guessed, cards)) open.answer = 'yes';
+    else { note(a.type, a.seat, cards, 'yes', cards, askSure); mine = S.guesses.at(-1); }
+    if (a.type === 'play') await play(a.seat, a.card, color); else await { draw: drew, take: took, pick: picked }[a.type](a.seat, a.cards);
+    // If it didn't go through, the same question comes up again.
+    if (game && a.type !== 'pick' && game.v === v) S.guesses = S.guesses.filter((g) => g !== mine);
+    else if (game) mine.after = game.v;
+    save();
+  };
+  const refuse = () => {
+    if (!ask) return;
+    const cards = ask.cards || [ask.card], open = waiting(ask.type, ask.seat);
+    if (open && same(open.guessed, cards)) open.answer = 'no'; else { note(ask.type, ask.seat, cards, 'no', null, askSure); S.guesses.at(-1).open = true; }
+    refused = JSON.stringify(ask); ask = null; save(); draw();
+  };
   const DO = {
-    yes: () => answer(), no: () => { refused = JSON.stringify(ask); ask = null; draw(); }, take: () => took(game.turn, []), keep: () => change(() => act(game.turn, { do: 'pass' })),
-    undo: () => change(() => act(0, { do: 'undo' })), again: () => change(async () => {}), menu: fixMenu, close, start, turn: () => fix({ turn: hint?.seat ?? 1 - game.turn }),
+    yes: () => answer(), no: refuse, take: () => took(game.turn, []), keep: () => change(() => act(game.turn, { do: 'pass' })),
+    undo: () => { const g = S.guesses.at(-1); if (g?.answer === 'yes' && g.after === game.v && g.type !== 'pick') Object.assign(g, { answer: 'undone', actual: null, open: true }); change(() => act(0, { do: 'undo' })); },
+    copy: async () => { try { await navigator.clipboard.writeText('CardSense camera: ' + JSON.stringify(S.guesses)); copied = true; draw(); } catch { fail('Could not copy. Try again.'); } },
+    again: () => change(async () => {}), menu: fixMenu, close, start, turn: () => fix({ turn: hint?.seat ?? 1 - game.turn }),
     top: () => popup('What is the first discard?', '', (c) => { close(); setup.top = c; setup.color = null; draw(); }),
     axis: () => { S.layout.axis = S.layout.axis === 'x' ? 'y' : 'x'; save(); draw(); }, flip: () => { S.flip = !S.flip; save(); draw(); },
     voice: () => { S.quiet = !S.quiet; save(); if (S.quiet) { clearTimeout(soon); window.speechSynthesis?.cancel(); } else talk(`It's your turn, ${S.names[game.turn]}.`); draw(); },

@@ -46,3 +46,12 @@ test('a game started before rounds were saved still plays on', () => {
   const over = act(play(old, 0, 'r1'), 1, { do: 'end' });
   assert.equal(finishedRound(over, 't0', { id: undefined }), null);
 });
+
+test('camera guesses are saved with the round, and nonsense is dropped', () => {
+  const over = act(play(start(), 0, 'r1'), 1, { do: 'end' }), id = over.done[0].id;
+  const good = { v: 3, seat: 0, type: 'play', guessed: ['r6'], answer: 'no', actual: ['r9'], likeness: 0.9, margin: 0.1, open: true };
+  const r = finishedRound(over, 't0', { id, guesses: [good, { ...good, guessed: ['<x>'] }, { ...good, type: 'x' }, { ...good, answer: 'maybe' }, null] });
+  const { open, ...clean } = good;
+  assert.deepEqual(r.guesses, [clean]);
+  assert.equal('guesses' in finishedRound(over, 't0', { id }), false);
+});

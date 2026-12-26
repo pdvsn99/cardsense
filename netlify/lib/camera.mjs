@@ -8,6 +8,7 @@ const LETTERS = 'ACDEFGHJKMNPQRTUVWXY';
 const makeCode = () => Array.from({ length: 6 }, () => LETTERS[randomInt(LETTERS.length)]).join('');
 const DAY = 24 * 60 * 60 * 1000;
 const reply = (status, body) => ({ status, body });
+const part = v => (Number.isFinite(v) && v >= 0 && v <= 1 ? Math.round(v * 100) / 100 : 0);
 const num = (v, max) => (Number.isFinite(v) && v >= 0 && v <= max ? Math.round(v) : 0);
 
 export function clean(seen) {
@@ -17,6 +18,7 @@ export function clean(seen) {
     cards: seen.cards.slice(0, 120).filter(c => c && typeof c === 'object').map(c => ({
       card: /^([rygb][0-9SRD]|w[WF])$/.test(c.card) ? c.card : null,
       color: /^[rygbw]$/.test(c.color) ? c.color : 'w', x: num(c.x, 9999), y: num(c.y, 9999), size: num(c.size, 9999),
+      ...(c.like > 0 && { like: part(c.like), lead: part(c.lead) }),
     })),
   };
 }
