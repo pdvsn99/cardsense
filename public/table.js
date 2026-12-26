@@ -155,26 +155,49 @@
   }
 
   // ---- Saying whose turn it is ----
-  // Uses the device's own voice. iPads stay silent until the first tap, hence unlock().
-  let told = '', unlocked = false;
-  // Computers often swallow the first word while the sound wakes up, and right after a
-  // cancel. So wait a moment, and put the name last, where it is always heard.
-  let speech = null, soon = 0;
-  const talk = (text) => {
-    const v = window.speechSynthesis;
-    if (!v) return;
-    clearTimeout(soon);
-    if (v.speaking || v.pending) v.cancel();
-    speech = new SpeechSynthesisUtterance(text); speech.lang = navigator.language || 'en-GB';
-    soon = setTimeout(() => v.speak(speech), 250);
+  // The server has a nicer voice if it has been set up. Otherwise, or if that is slow,
+  // the device's own voice is used. Browsers stay silent until the first tap, hence unlock().
+  let told = '', unlocked = false, speech = null, soon = 0, sound = null, source = null, latest = 0, plain = false;
+  const clips = new Map(), shush = () => { latest++; clearTimeout(soon); window.speechSynthesis?.cancel(); try { source?.stop(); } catch { /* not playing */ } };
+  const unlock = () => {
+    if (!unlocked) { unlocked = true; window.speechSynthesis?.speak(new SpeechSynthesisUtterance(' ')); const A = window.AudioContext || window.webkitAudioContext; if (A) sound = new A(); }
+    if (sound && sound.state !== 'running') sound.resume().catch(() => {});
   };
-  const unlock = () => { if (!unlocked) { unlocked = true; window.speechSynthesis?.speak(new SpeechSynthesisUtterance(' ')); } };
+  // One sentence from the server, ready to play, or null.
+  function clip(seat, again) {
+    const key = [S.names[seat], again].join();
+    if (!sound || plain) return Promise.resolve(null);
+    if (!clips.has(key)) clips.set(key, (async () => {
+      try {
+        const res = await fetch('/api/voice', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: S.code, token: S.tokens[0], seat, again }) });
+        if (res.ok) return await sound.decodeAudioData(await res.arrayBuffer());
+        plain = true;   // not set up, or refused: don't keep asking until the page is reloaded
+      } catch { clips.delete(key); }
+      return null;
+    })());
+    return clips.get(key);
+  }
+  // Computers often swallow the first word while the sound wakes up, so wait a moment
+  // and put the name last, where it is always heard.
+  async function talk(seat, again) {
+    shush();
+    const mine = latest, made = await Promise.race([clip(seat, again), L.wait(4000)]);
+    if (mine !== latest) return;
+    if (made && sound.state === 'running') {
+      source = sound.createBufferSource(); source.buffer = made; source.connect(sound.destination); source.start(sound.currentTime + 0.25);
+    } else if (window.speechSynthesis) {
+      speech = new SpeechSynthesisUtterance(again ? `Go again, ${S.names[seat]}.` : `It's your turn, ${S.names[seat]}.`); speech.lang = navigator.language || 'en-GB';
+      soon = setTimeout(() => window.speechSynthesis.speak(speech), 250);
+    }
+    // Get the other sentences ready, so they play at once.
+    for (const s of [0, 1]) for (const a of [false, true]) await clip(s, a);
+  }
   function sayTurn() {
     if (!playing() || busy) return;
     const l = game.last, again = l?.type === 'play' && l.seat === game.turn, key = [game.id, game.turn, again && l.id].join();
     if (key === told) return;
     told = key;
-    if (!S.quiet) talk(again ? `Go again, ${S.names[game.turn]}.` : `It's your turn, ${S.names[game.turn]}.`);
+    if (!S.quiet) talk(game.turn, again);
   }
 
   // ---- Drawing the screen ----
@@ -325,7 +348,7 @@
     again: () => change(async () => {}), menu: fixMenu, close, start, turn: () => fix({ turn: hint?.seat ?? 1 - game.turn }),
     top: () => popup('What is the first discard?', '', (c) => { close(); setup.top = c; setup.color = null; draw(); }),
     axis: () => { S.layout.axis = S.layout.axis === 'x' ? 'y' : 'x'; save(); draw(); }, flip: () => { S.flip = !S.flip; save(); draw(); },
-    voice: () => { S.quiet = !S.quiet; save(); if (S.quiet) { clearTimeout(soon); window.speechSynthesis?.cancel(); } else talk(`It's your turn, ${S.names[game.turn]}.`); draw(); },
+    voice: () => { S.quiet = !S.quiet; save(); if (S.quiet) shush(); else talk(game.turn, false); draw(); },
     leave: () => { watching?.stop(); watching = null; $('board').hidden = true; $('connect').hidden = false; },
   };
   document.addEventListener('click', (e) => {

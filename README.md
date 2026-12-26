@@ -17,6 +17,8 @@ When a round ends, it is saved in Supabase: player names, every move, the hands,
 
 The server needs `ROUND_SECRET` set in Netlify. Only its fingerprint is stored in Supabase.
 
+The table screen speaks with the device's own voice. For a nicer one, set `ELEVENLABS_API_KEY` in Netlify, and `ELEVENLABS_VOICE` to a voice ID to choose another voice. Player names are then sent to ElevenLabs. Each sentence is made once and kept (`netlify/lib/voice.mjs`).
+
 To run it on a computer: `npm install`, then `npm run dev`.
 
 ## The parts
