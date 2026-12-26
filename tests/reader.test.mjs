@@ -50,3 +50,21 @@ test('the learned symbols can be told apart', () => {
     if (twins.length) assert.ok(best(twins) > ENOUGH, `two photos of ${name} do not match`);
   }
 });
+
+test('the back of a card is not taken for a wild', () => {
+  // Black, with a white border and a big slanted oval that leaves two black corners.
+  const card = (middle) => {
+    const width = 400, height = 400, data = new Uint8Array(width * height * 3);
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      const u = x - 200, v = y - 200, p = u * 0.866 + v * 0.5, q = u * 0.5 - v * 0.866, d = (q / 100) ** 2 + (p / 45) ** 2;
+      let c = [200, 190, 170];
+      if (Math.abs(u) < 64 && Math.abs(v) < 96) c = [235, 235, 235];
+      if (Math.abs(u) < 54 && Math.abs(v) < 86) c = d < 0.8 ? middle(u, v) : d < 1 ? [235, 235, 235] : [25, 25, 25];
+      data.set(c, (y * width + x) * 3);
+    }
+    return read({ width, height, data }, known).map((c) => c.card);
+  };
+  const band = (v) => Math.abs(v) < 16;
+  assert.deepEqual(card((u, v) => (band(v) ? [25, 25, 25] : v < 0 ? (u < 0 ? RED : BLUE) : u < 0 ? YELLOW : GREEN)), ['wW']);
+  assert.deepEqual(card((u, v) => (band(v) ? YELLOW : RED)).filter((c) => c), []);
+});

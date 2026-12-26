@@ -102,6 +102,27 @@
     return hue < 28 || hue > 320 ? 1 : hue < 62 ? 2 : hue < 165 ? 3 : 4;
   }
 
+  // How much of a round patch is green or blue. White is taken from a wider patch,
+  // which takes in the card's border, so warm light doesn't matter.
+  function coolness(img, x, y, r) {
+    const { width: w, height: h, data } = img, k = data.length / (w * h), dots = [], wide = [], step = r / 20;
+    for (let v = -2 * r; v <= 2 * r; v += step) for (let u = -2 * r; u <= 2 * r; u += step) {
+      const X = Math.round(x + u), Y = Math.round(y + v);
+      if (X < 1 || Y < 1 || X >= w - 1 || Y >= h - 1) continue;
+      const p = (Y * w + X) * k, dot = [0, 0, 0]; // averaged with its neighbours, to hide speckle
+      for (const q of [p, p - k, p + k, p - w * k, p + w * k]) for (let c = 0; c < 3; c++) dot[c] += data[q + c] / 5;
+      wide.push(dot);
+      if (u * u + v * v <= r * r) dots.push(dot);
+    }
+    const white = wide.sort((p, q) => Math.min(...q) - Math.min(...p))[(wide.length * 0.05) | 0] || [255, 255, 255];
+    const cool = dots.filter((d) => {
+      const [r, g, b] = d.map((q, c) => q / Math.max(1, white[c])), max = Math.max(r, g, b), n = max - Math.min(r, g, b);
+      if (max < 0.2 || n < 0.35 * max) return false;
+      return max === b || (max === g && (r - b) / n < 0.85);
+    });
+    return cool.length / (dots.length || 1);
+  }
+
   // The white symbol inside an oval, as N x N numbers from 0 to 1.
   function symbol(img, o) {
     const { width: w, height: h, data } = img, k = data.length / (w * h);
@@ -187,7 +208,9 @@
       if (hues < 2) continue;
       // The plain wild has a thick black band behind its name. The +4's middle is mostly white and colour.
       const black = (seen[5] || 0) / 961, white = (seen[6] || 0) / 961;
-      cards.push({ card: black > white ? 'wW' : 'wF', x, y, size: far * 1.45, score: 1, sure: 1, ratio, white, black });
+      // The back of a card also has black corners, but only red and yellow between them.
+      const cool = coolness(img, x, y, far * 0.42);
+      cards.push({ card: cool < 0.035 ? 'back' : black > white ? 'wW' : 'wF', x, y, size: far * 1.45, score: 1, sure: 1, cool });
     }
 
     for (const o of all) {
@@ -197,12 +220,14 @@
       for (const [name, t] of known) best[name] = Math.max(best[name] ?? -1, alike(g, t, false), alike(g, t, true));
       const rank = Object.entries(best).sort((p, q) => q[1] - p[1]);
       const [name, score] = rank[0] || [null, 0], sure = score - (rank[1] ? rank[1][1] : 0);
-      if (rank.length && score < 0.4) continue; // an oval, but nothing like a card
       const ok = score > ENOUGH && sure > 0.04;
       cards.push({ card: ok ? color + name : null, color, guess: name, x: o.x, y: o.y, size: o.a * 2.1, score, sure, oval: o, grid: g });
     }
+    // Drop coloured specks: unlike any symbol, and far smaller than the real cards.
+    const largest = Math.max(0, ...cards.map((c) => c.size));
+    for (let i = cards.length; i--;) if (cards[i].score < 0.4 && cards[i].size < largest / 2) cards.splice(i, 1);
     // Drop ovals found inside a bigger card, such as the holes in an 8.
-    return cards.filter((c) => !cards.some((d) => d !== c && d.size > c.size * 1.5 && Math.hypot(c.x - d.x, c.y - d.y) < d.size / 2));
+    return cards.filter((c) => c.card !== 'back' && !cards.some((d) => d !== c && d.size > c.size * 1.5 && Math.hypot(c.x - d.x, c.y - d.y) < d.size / 2));
   }
 
   const api = { read, classify, symbol, alike, N, ENOUGH };
