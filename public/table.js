@@ -127,14 +127,24 @@
   // ---- Saying whose turn it is ----
   // Uses the device's own voice. iPads stay silent until the first tap, hence unlock().
   let told = '', unlocked = false;
-  const talk = (text) => { const v = window.speechSynthesis; if (!v) return; v.cancel(); const u = new SpeechSynthesisUtterance(text); u.lang = navigator.language || 'en-GB'; v.speak(u); };
-  const unlock = () => { if (!unlocked) { unlocked = true; talk(' '); } };
+  // Computers often swallow the first word while the sound wakes up, and right after a
+  // cancel. So wait a moment, and put the name last, where it is always heard.
+  let speech = null, soon = 0;
+  const talk = (text) => {
+    const v = window.speechSynthesis;
+    if (!v) return;
+    clearTimeout(soon);
+    if (v.speaking || v.pending) v.cancel();
+    speech = new SpeechSynthesisUtterance(text); speech.lang = navigator.language || 'en-GB';
+    soon = setTimeout(() => v.speak(speech), 250);
+  };
+  const unlock = () => { if (!unlocked) { unlocked = true; window.speechSynthesis?.speak(new SpeechSynthesisUtterance(' ')); } };
   function sayTurn() {
     if (!playing() || busy) return;
     const l = game.last, again = l?.type === 'play' && l.seat === game.turn, key = [game.id, game.turn, again && l.id].join();
     if (key === told) return;
     told = key;
-    if (!S.quiet) talk(`${S.names[game.turn]}, ${again ? 'go again' : 'your turn'}.`);
+    if (!S.quiet) talk(again ? `Go again, ${S.names[game.turn]}.` : `It's your turn, ${S.names[game.turn]}.`);
   }
 
   // ---- Drawing the screen ----
@@ -261,7 +271,7 @@
     undo: () => change(() => act(0, { do: 'undo' })), again: () => change(async () => {}), menu: fixMenu, close, start, turn: () => fix({ turn: hint?.seat ?? 1 - game.turn }),
     top: () => popup('What is the first discard?', '', (c) => { close(); setup.top = c; setup.color = null; draw(); }),
     axis: () => { S.layout.axis = S.layout.axis === 'x' ? 'y' : 'x'; save(); draw(); }, flip: () => { S.flip = !S.flip; save(); draw(); },
-    voice: () => { S.quiet = !S.quiet; save(); if (S.quiet) window.speechSynthesis?.cancel(); else talk(`${S.names[game.turn]}'s turn.`); draw(); },
+    voice: () => { S.quiet = !S.quiet; save(); if (S.quiet) { clearTimeout(soon); window.speechSynthesis?.cancel(); } else talk(`It's your turn, ${S.names[game.turn]}.`); draw(); },
     leave: () => { watching?.stop(); watching = null; $('board').hidden = true; $('connect').hidden = false; },
   };
   document.addEventListener('click', (e) => {
