@@ -60,4 +60,6 @@ Phones reload themselves when the site changes, at a quiet moment. After changin
 
 ## Reading cards with a camera (in progress)
 
-`camera/reader.js` finds and names cards in a picture taken from above. It runs on the phone and sends nothing anywhere. It isn't connected to the app yet: it still needs an example of a 3, and testing on photos of a real table. What it has learned is in `camera/symbols.js`. The plan is an iPhone looking down at both hands (face up) and the discard pile, and an iPad both players share, showing whose turn it is and the best move.
+`camera.html` is a test page. Open it on the phone above the table and start the camera, then open it on another screen and type the code. The phone reads the cards itself with `public/reader.js` (colour areas, tilted ovals, and comparing symbols with `public/symbols.js`; no AI service). The picture goes straight from the phone to the watching screen. The server only keeps the card names and places, and passes on the two devices' connection details (`netlify/lib/camera.mjs`).
+
+Not done yet: an example of a 3, testing on a real table, and joining this to the game. The plan is a phone looking down at both hands (face up) and the discard pile, and a tablet both players share, showing whose turn it is and the best move.

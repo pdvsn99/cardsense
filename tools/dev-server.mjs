@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { getStore } from '@netlify/blobs';
 import { BlobsServer } from '@netlify/blobs/server';
 import { handle } from '../netlify/lib/handle.mjs';
+import { camera } from '../netlify/lib/camera.mjs';
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript' };
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
@@ -31,10 +32,10 @@ export async function serve(port = 8888, save = async r => console.log('Finished
   const web = createServer(async (req, res) => {
     const { pathname } = new URL(req.url, 'http://x');
     try {
-      if (pathname === '/api/game') {
+      if (pathname === '/api/game' || pathname === '/api/camera') {
         let raw = '';
         for await (const part of req) raw += part;
-        const { status, body } = await handle(store, JSON.parse(raw), save);
+        const msg = JSON.parse(raw), { status, body } = await (pathname === '/api/game' ? handle(store, msg, save) : camera(store, msg));
         return res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
       }
       const file = pathname === '/' ? 'index.html' : pathname.slice(1);

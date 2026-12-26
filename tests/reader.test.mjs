@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-const { read } = createRequire(import.meta.url)('../camera/reader.js');
+const { read } = createRequire(import.meta.url)('../public/reader.js');
 
 // A drawn card: a tilted oval of colour in a white ring, holding a white shape.
 function picture(cards, light = 1) {
@@ -41,7 +41,7 @@ test('reader says it does not know, rather than guess, when a symbol is new', ()
 });
 
 test('the learned symbols can be told apart', () => {
-  const require = createRequire(import.meta.url), { alike } = require('../camera/reader.js'), known = require('../camera/symbols.js');
+  const require = createRequire(import.meta.url), { alike } = require('../public/reader.js'), known = require('../public/symbols.js');
   for (const [i, [name, grid]] of known.entries()) {
     const rank = known.filter((_, j) => j !== i).map(([other, t]) => [other, Math.max(alike(grid, t, false), alike(grid, t, true))]).sort((a, b) => b[1] - a[1]);
     if (known.filter(([other]) => other === name).length > 1) assert.equal(rank[0][0], name);

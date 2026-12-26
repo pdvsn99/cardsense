@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>CardSense camera test</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700;900&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#151515);--ink:light-dark(#171717,#f5f5f5);--soft:light-dark(#efefef,#2a2a2a);--quiet:light-dark(#595959,#b8b8b8)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Rubik,system-ui,sans-serif}
+main{max-width:1280px;margin:auto;padding:16px}
+h1{font-size:20px;font-weight:900;margin:0 0 12px}h2{font-size:18px;margin:0 0 4px}p{margin:0 0 12px}
+button,input{font:500 16px/1.2 Rubik,system-ui,sans-serif;min-height:44px;border-radius:10px;padding:8px 16px}
+button{border:0;background:var(--soft);color:var(--ink);cursor:pointer}.main{background:var(--ink);color:var(--bg)}
+input{border:2px solid var(--quiet);background:var(--bg);color:var(--ink);text-transform:uppercase;width:9em;font-size:18px;letter-spacing:.1em}
+button:focus-visible,input:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+.choice{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+.choice section{background:var(--soft);border-radius:14px;padding:16px}.choice button:not(.main){background:var(--bg)}
+label{display:block;font-weight:500;margin-bottom:4px}
+#stage{position:relative;background:#222;border-radius:12px;overflow:hidden;margin-bottom:12px;min-height:120px}
+#stage video,#stage canvas{display:block;width:100%;height:auto}#stage canvas{position:absolute;inset:0;height:100%}
+#stage.drawn canvas{position:static;height:auto}
+@media(min-width:960px){#live{display:grid;grid-template-columns:auto minmax(280px,1fr);gap:0 24px;align-items:start}main{max-width:none}
+#stage{width:min(calc(100vw - 340px),calc((100vh - 90px) * var(--r,1.33)));margin:0}}
+#code{font-weight:900;font-size:24px;letter-spacing:.12em}
+#note{background:var(--soft);border-radius:10px;padding:10px 14px}
+#cards{display:flex;flex-wrap:wrap;gap:6px;list-style:none;padding:0;margin:0 0 12px}
+#cards li{border-radius:8px;padding:4px 10px;color:#fff;font-weight:700}
+.r{background:#c9202b}.y{background:#ffd21f;color:#171717!important}.g{background:#177a3b}.b{background:#1559b7}.w{background:#171717;outline:1px solid #888}
+#pick{display:flex;flex-wrap:wrap;gap:8px}
+.quiet{color:var(--quiet)}[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>CardSense camera test</h1>
+<div id="start" class="choice">
+<section><h2>This device is the camera</h2><p>Use this on the iPhone above the table.</p><button class="main" id="film">Start the camera</button></section>
+<section><h2>Watch from this screen</h2><p>Use this on the PC. The code is on the iPhone.</p>
+<form id="watch"><label for="typed">Camera code</label><div class="row"><input id="typed" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false"><button class="main">Watch</button></div></form></section>
+</div>
+<p id="error" role="alert" hidden></p>
+<div id="live" hidden>
+<div id="stage"><video id="video" playsinline muted autoplay></video><canvas id="marks"></canvas></div>
+<div id="side">
+<div class="row" id="codeRow" hidden><span>Camera code</span><span id="code"></span></div>
+<p id="link" class="quiet" aria-live="polite"></p>
+<p id="note" aria-live="polite">Looking for cards.</p>
+<ul id="cards"></ul>
+<div class="row"><button id="save">Save this picture</button><button id="retry" hidden>Try the live picture again</button><button id="teach" hidden>Teach the middle card</button><button id="copy" hidden>Copy what it learned</button><button id="forget" hidden>Forget what it learned</button></div>
+<div id="lesson" hidden><h2 id="which"></h2><div id="pick"></div></div>
+</div>
+</div>
+</main>
+<script src="reader.js"></script>
+<script src="symbols.js"></script>
+<script src="camera.js"></script>
+</body>
+</html>
