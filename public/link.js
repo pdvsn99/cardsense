@@ -39,7 +39,8 @@ const CameraLink = (() => {
     }
     for (const c of seen.cards) {
       // When cards look small, as on a phone, use just the number so the labels don't hide them.
-      const short = c.size / scale < 75, label = short ? icon(c.card) : name(c.card, c.color);
+      // Cards in a holder overlap, so there is no room for long labels.
+      const short = seen.held || c.size / scale < 75, label = short ? icon(c.card) : name(c.card, c.color);
       if (!picture) { pen.fillStyle = FILL[c.color]; pen.fillRect(c.x - c.size * 0.35, c.y - c.size * 0.55, c.size * 0.7, c.size * 1.1); }
       if (more.best?.(c)) { pen.strokeStyle = '#171717'; pen.lineWidth = 9 * scale; pen.beginPath(); pen.arc(c.x, c.y, c.size * 0.72, 0, 7); pen.stroke(); pen.strokeStyle = '#fff'; pen.lineWidth = 5 * scale; pen.stroke(); }
       const wide = pen.measureText(label).width + 10 * scale, y = picture ? Math.min(c.y + c.size * 0.6, marks.height - text) : c.y;

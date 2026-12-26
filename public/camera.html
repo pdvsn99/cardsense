@@ -27,7 +27,8 @@ label{display:block;font-weight:500;margin-bottom:4px}
 #stage{width:min(calc(100vw - 340px),calc((100vh - 90px) * var(--r,1.33)));margin:0}}
 #code{font-weight:900;font-size:24px;letter-spacing:.12em}
 #note{background:var(--soft);border-radius:10px;padding:10px 14px}
-#cards{display:flex;flex-wrap:wrap;gap:6px;list-style:none;padding:0;margin:0 0 12px}
+#how [aria-pressed=true]{background:var(--ink);color:var(--bg)}
+#cards ul{display:flex;flex-wrap:wrap;gap:6px;list-style:none;padding:0;margin:0 0 12px}
 #cards li{border-radius:8px;padding:4px 10px;color:#fff;font-weight:700}
 .r{background:#c9202b}.y{background:#ffd21f;color:#171717!important}.g{background:#177a3b}.b{background:#1559b7}.w{background:#171717;outline:1px solid #888}
 a{color:inherit}
@@ -49,8 +50,9 @@ a{color:inherit}
 <div id="side">
 <div class="row" id="codeRow" hidden><span>Camera code</span><span id="code"></span></div>
 <p id="link" class="quiet" aria-live="polite"></p>
+<div class="row" id="how" hidden role="group" aria-label="Where the cards are"><button data-held="" aria-pressed="true">Cards flat on the table</button><button data-held="1" aria-pressed="false">Cards in a holder</button></div>
 <p id="note" aria-live="polite">Looking for cards.</p>
-<ul id="cards"></ul>
+<div id="cards"></div>
 <div class="row"><button id="save">Save this picture</button><button id="retry" hidden>Try the live picture again</button><button id="dim" hidden>Turn the screen black</button><button id="teach" hidden>Teach the middle card</button><button id="copy" hidden>Copy what it learned</button><button id="forget" hidden>Forget what it learned</button></div>
 <div id="lesson" hidden><h2 id="which"></h2><div id="pick"></div></div>
 </div>
@@ -60,6 +62,8 @@ a{color:inherit}
 <script src="watcher.js"></script>
 <script src="reader.js"></script>
 <script src="symbols.js"></script>
+<script src="corners.js"></script>
+<script src="corner-symbols.js"></script>
 <script src="link.js"></script>
 <script src="camera.js"></script>
 </body>

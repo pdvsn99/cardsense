@@ -4,7 +4,7 @@
   const $ = (id) => document.getElementById(id), video = $('video'), marks = $('marks');
   const { COLOR, SIGN, wait, gathered } = CameraLink, SMALL = 87, TINY = 70;
   const name = (c) => CameraLink.name(c.card, c.color);
-  let seen = null, code = '', token = '', filming = false, pc = null, pipe = null, watching = null;
+  let seen = null, code = '', token = '', filming = false, held = false, pc = null, pipe = null, watching = null;
 
   const api = (msg) => CameraLink.api({ code, token, ...msg });
   function fail(e) { $('error').textContent = e ? e.message || String(e) : ''; $('error').hidden = !e; }
@@ -16,11 +16,12 @@
     CameraLink.draw({ stage: $('stage'), video, marks }, seen);
     const n = seen.cards.length, odd = seen.cards.filter((c) => !c.card).length;
     const size = seen.cards.map((c) => c.size).sort((a, b) => a - b)[n >> 1] || 0;
-    const note = !n ? 'No cards found. Point the camera straight down at some cards.'
+    const note = !n ? (seen.held ? 'No cards found. The top left corner of each card has to show.' : 'No cards found. Point the camera straight down at some cards.')
       : `${n} card${n > 1 ? 's' : ''} found${odd ? `, ${odd} not named` : ''}. ` + (size < TINY ? 'Too far away: move the camera closer.' : size < SMALL ? 'A little far away: move the camera closer if cards are missed.' : 'Good distance.');
     if ($('note').textContent !== note) $('note').textContent = note;
-    const order = 'rygbw', list = [...seen.cards].sort((a, b) => order.indexOf(a.color) - order.indexOf(b.color) || name(a).localeCompare(name(b)));
-    $('cards').replaceChildren(...list.map((c) => { const li = document.createElement('li'); li.className = c.color; li.textContent = name(c); return li; }));
+    // In a holder, list the cards the way they stand, row by row. Otherwise by colour.
+    const order = 'rygbw', lists = seen.held ? CardCorners.rows(seen.cards) : [[...seen.cards].sort((a, b) => order.indexOf(a.color) - order.indexOf(b.color) || name(a).localeCompare(name(b)))];
+    $('cards').replaceChildren(...lists.map((list) => { const ul = document.createElement('ul'); ul.append(...list.map((c) => { const li = document.createElement('li'); li.className = c.color; li.textContent = name(c); return li; })); return ul; }));
   }
 
   function download(blob) {
@@ -50,7 +51,7 @@
       throw new Error(e.name === 'NotAllowedError' ? 'The camera is blocked. Allow it for this page in the browser settings, then try again.' : 'The camera could not start: ' + e.message);
     }
     filming = true; video.srcObject = stream;
-    $('start').hidden = true; $('live').hidden = $('teach').hidden = $('dim').hidden = false; learn();
+    $('start').hidden = true; $('live').hidden = $('teach').hidden = $('dim').hidden = $('how').hidden = false; learn();
     await video.play();
     stayAwake(); document.addEventListener('visibilitychange', () => { if (!document.hidden) { stayAwake(); video.play().catch(() => {}); } });
     readLoop();
@@ -89,9 +90,10 @@
       const k = Math.min(1, 1920 / Math.max(w, h));
       frame.width = Math.round(w * k); frame.height = Math.round(h * k);
       look.drawImage(video, 0, 0, frame.width, frame.height);
-      raw = CardReader.read(look.getImageData(0, 0, frame.width, frame.height), known, { smallest: 60 });
+      const picture = look.getImageData(0, 0, frame.width, frame.height);
+      raw = held ? CardCorners.read(picture, CornerSymbols) : CardReader.read(picture, known, { smallest: 60 });
       const at = Date.now();
-      const next = { w: frame.width, h: frame.height, at, cards: raw.map((c) => ({ card: c.card, color: c.color || 'w', x: Math.round(c.x), y: Math.round(c.y), size: Math.round(c.size), like: +c.score.toFixed(2), lead: +c.sure.toFixed(2) })) };
+      const next = { ...(held && { held }), w: frame.width, h: frame.height, at, cards: raw.map((c) => ({ card: c.card, color: c.color || 'w', x: Math.round(c.x), y: Math.round(c.y), size: Math.round(c.size), like: +c.score.toFixed(2), lead: +c.sure.toFixed(2) })) };
       if ($('dark').hidden) show(next); else seen = next;
       if (pipe?.readyState === 'open' && pipe.bufferedAmount < 1e5) pipe.send(JSON.stringify(seen));
     }
@@ -137,6 +139,13 @@
     }
   }
 
+  $('how').onclick = (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    held = !!b.dataset.held; readAt = movedAt = 0; still = null;
+    for (const x of $('how').children) x.setAttribute('aria-pressed', x === b);
+    // Teaching is about the big middle symbols, which a holder hides.
+    $('teach').hidden = held; $('lesson').hidden = true;
+  };
   $('teach').onclick = () => {
     const mid = (c) => Math.hypot(c.x - frame.width / 2, c.y - frame.height / 2);
     const c = raw.filter((q) => q.grid).sort((a, b) => mid(a) - mid(b))[0];

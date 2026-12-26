@@ -14,7 +14,7 @@ const num = (v, max) => (Number.isFinite(v) && v >= 0 && v <= max ? Math.round(v
 export function clean(seen) {
   if (!seen || !Array.isArray(seen.cards)) return null;
   return {
-    w: num(seen.w, 9999), h: num(seen.h, 9999), at: num(seen.at, 1e15),
+    ...(seen.held === true && { held: true }), w: num(seen.w, 9999), h: num(seen.h, 9999), at: num(seen.at, 1e15),
     cards: seen.cards.slice(0, 120).filter(c => c && typeof c === 'object').map(c => ({
       card: /^([rygb][0-9SRD]|w[WF])$/.test(c.card) ? c.card : null,
       color: /^[rygbw]$/.test(c.color) ? c.color : 'w', x: num(c.x, 9999), y: num(c.y, 9999), size: num(c.size, 9999),
