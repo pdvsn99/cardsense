@@ -4,7 +4,7 @@
 (function (root) {
   // Phones compare this with the server's copy and reload themselves when it differs.
   // It is a fingerprint of the files in public. Run  npm run stamp  after changing them.
-  const VERSION = 'a38f6996';
+  const VERSION = 'dd146b35';
   const COLORS = ['r', 'y', 'g', 'b'];
   const COLOR_NAMES = { r: 'red', y: 'yellow', g: 'green', b: 'blue' };
   const VALUE_NAMES = { S: 'skip', R: 'reverse', D: 'draw two' };
@@ -45,13 +45,25 @@
     return card[0] === color || (!isWild(top) && card[1] === top[1]);
   }
 
-  // House rules: { two: +2 on +2, four: +4 on +4, mix: +4 on +2 }. While cards are due,
+  // House rules: { two: +2 on +2, four: +4 on +4, mix: +4 on +2, zero: a 0 passes every
+  // hand on, seven: a 7 swaps hands with someone, until: draw until a card fits }. While cards are due,
   // the next player may only add to the stack or take them all. A stacked +4 can be
   // played whatever else is in the hand.
   const stacks = (card, top, rules) => !!rules && (top[1] === 'D' ? (card[1] === 'D' && !!rules.two) || (card[1] === 'F' && !!rules.mix)
     : top[1] === 'F' && card[1] === 'F' && !!rules.four);
   const stackable = (v, rules) => !!rules && (v === 'D' ? !!(rules.two || rules.mix) : v === 'F' && !!rules.four);
   const legal = (card, s) => (s.due ? stacks(card, s.top, s.rules) : canPlay(card, s.hand, s.top, s.color));
+
+  // How many cards I shed by swapping after playing this, or null if it swaps nothing.
+  // k: who to swap with on a 7, counted in seats after me. Left out, it is the best one.
+  const shed = (card, { hand, others, rules }, k) => {
+    const v = card[1];
+    if (!rules || hand.length < 2) return null;
+    if (v === '0' && rules.zero) return hand.length - 1 - others[others.length - 1];
+    if (v === '7' && rules.seven) return hand.length - 1 - (k ? others[k - 1] : Math.min(...others));
+    return null;
+  };
+  const PER_CARD = 2;   // rule points for each card shed that way
 
   const threat = n => (n <= 1 ? 3 : n === 2 ? 2 : n === 3 ? 1 : 0);
 
@@ -77,7 +89,12 @@
         if (skips) s += w.action + w.danger * threat(next);
         if (v === 'R' && !heads) s += w.reverse * (threat(next) - threat(prev));
         if (!rest.length) s = 1000;
-        plays.push({ card, color: c, score: s });
+        const swaps = shed(card, { hand, others, rules }) !== null;
+        // On a 7, each person I could swap with is a different play.
+        for (const k of swaps && v === '7' ? others.keys() : [-1]) {
+          const extra = swaps ? PER_CARD * shed(card, { hand, others, rules }, k + 1) : 0;
+          plays.push({ card, color: c, score: s + extra, ...(k >= 0 && { swap: k + 1 }) });
+        }
       }
     }
     return plays.sort((a, b) => b.score - a.score);
@@ -104,6 +121,7 @@
       } else s = w.follow * (inColor[k] - 1) + w.match * (inValue[v] - 1);
       if (v === 'S' || v === 'D' || v === 'F' || (v === 'R' && heads)) s += w.action + w.danger * next;
       else if (v === 'R') s += w.reverse * (next - prev);
+      if (rules && (v === '0' || v === '7')) s += PER_CARD * shed(card, { hand, others, rules });
       if (s > bestScore) { bestScore = s; best = { card, color: c }; }
     }
     return best;
@@ -133,7 +151,9 @@
       const skips = v === 'S' || v === 'D' || v === 'F' || (v === 'R' && heads);
       for (const c of wild ? COLORS : [k]) {
         let s = w.follow * (inColor[c] - (wild ? 0 : 1)) - (v === 'W' ? w.keepWild : v === 'F' ? w.keepFour : 0);
-        if (skips && heads) {
+        const swap = rules && (v === '0' || v === '7') ? shed(card, { hand, others, rules }) : null;
+        if (swap !== null) s += PER_CARD * swap;
+        else if (skips && heads) {
           // My turn again: worth it if I have something to go on with.
           s += w.again;
           if (inColor[c] > (wild ? 0 : 1)) s += w.block;
@@ -152,7 +172,7 @@
   }
 
   // Only uses what everyone can see, so it never gives away someone's cards.
-  function explain({ move, card, color: c }, { hand, others, seen = [], due = 0, rules }) {
+  function explain({ move, card, color: c, swap }, { hand, others, seen = [], due = 0, rules }) {
     if (move === 'draw') return ['You could play a card, but drawing did better when the app played out the round.', 'If the card you draw fits, you may still play it.'];
     if (move === 'take') return ['You could stack, but keeping your card did better when the app played out the round.'];
     const next = others[0], prev = others[others.length - 1], heads = others.length === 1;
@@ -171,8 +191,11 @@
       : `It makes the next player ${effect}.`);
     if (v === 'R' && !heads && threat(next) > threat(prev))
       why.push(`It turns play away from the next player, who is down to ${left(next)}.`);
-    if (same) why.push(`You have ${left(same).replace('card', COLOR_NAMES[c] + ' card')} left to follow it with.`);
-    if (!isWild(card) && rest.some(isWild)) why.push('It saves your wild for when you are stuck.');
+    // Whatever I have left goes to someone else, so it no longer matters.
+    const moved = shed(card, { hand, others, rules }, swap) !== null;
+    if (moved) why.push(`You give away ${left(rest.length)} and get ${left(v === '0' ? prev : others[(swap || 1) - 1])}.`);
+    if (same && !moved) why.push(`You have ${left(same).replace('card', COLOR_NAMES[c] + ' card')} left to follow it with.`);
+    if (!isWild(card) && !moved && rest.some(isWild)) why.push('It saves your wild for when you are stuck.');
     if (isWild(card)) {
       const gone = seen.filter(x => x[0] === c).length;
       if (gone > 5) why.push(`${gone} of the 25 ${COLOR_NAMES[c]} cards have already been played.`);
@@ -223,6 +246,18 @@
     return hand;
   }
 
+  // On a 0, everyone's hand goes to the next player. On a 7, two players swap.
+  // lists: one entry per seat in each, such as the hands and what is known of them.
+  function turnHands(n, dir, ...lists) {
+    for (const list of lists) if (list) {
+      const was = list.slice();
+      for (let i = 0; i < n; i++) list[(((i + dir) % n) + n) % n] = was[i];
+    }
+  }
+  function swapHands(a, b, ...lists) {
+    for (const list of lists) if (list) [list[a], list[b]] = [list[b], list[a]];
+  }
+
   // Plays a round to the end and returns the winner's seat, or -1 if it stalls.
   // g: { hands, deck, discard, color, turn, dir }, changed as it goes.
   // players: one function per seat, (state, rnd) => { card, color } or nothing to draw.
@@ -265,8 +300,10 @@
       let drew = false;
       if (!play?.card) {
         const lack = !play && g.lack?.[g.turn];
-        if (lack) lacks.pass(lack, g.color);
-        state.only = draw(g.turn, 1);
+        do {
+          if (lack) lacks.pass(lack, g.color);
+          state.only = draw(g.turn, 1);
+        } while (g.rules?.until && state.only && !canPlay(state.only, hand, top, g.color));
         drew = true;
         play = state.only ? players[g.turn](state, rnd) : null;
         if (lack && !play) lacks.pass(lack, g.color);
@@ -282,6 +319,12 @@
         if (!hand.length) return g.turn;
         if (v === 'R') { if (n === 2) step = 2; else g.dir = -g.dir; }
         if (v === 'S') step = 2;
+        if (g.rules?.zero && v === '0') turnHands(n, g.dir, hands, g.lack);
+        if (g.rules?.seven && v === '7') {
+          let k = play.swap;
+          if (!k) { k = 1; for (let i = 2; i < n; i++) if (after(i).length < after(k).length) k = i; }
+          swapHands(g.turn, seat(k), hands, g.lack);
+        }
         if (v === 'D' || v === 'F') {
           g.due = (g.due || 0) + (v === 'D' ? 2 : 4);
           if (!stackable(v, g.rules)) { draw(seat(1), g.due); g.due = 0; step = 2; }
@@ -306,7 +349,7 @@
   // from the rules of thumb and trusts the rounds more as they add up. Returns plays, best first, each with
   // chance (estimated chance of winning the round) and why (plain sentences).
   function advise(state, rounds = 1000) {
-    const { hand, top, color, others, seen = [], lack = [], known = [] } = state;
+    const { hand, top, color, others, seen = [], lack = [], known = [], rules } = state;
     let plays = suggest(state);
     if (!plays.length) return [];
     // Without everyone's cards, only consider calling a colour I hold, if I hold any.
@@ -314,7 +357,7 @@
     const open = others.every((_, i) => known[i]);
     if (mine.length && !open) plays = plays.filter(p => !isWild(p.card) || mine.includes(p.color));
     if (hand.length > 1 && state.due) plays.push({ move: 'take', card: null, color: null, score: plays[0].score - 8 });
-    else if (hand.length > 1 && open && state.mayDraw && !state.only) plays.push({ move: 'draw', card: null, color: null, score: plays[0].score });
+    else if (hand.length > 1 && open && state.mayDraw && !state.only && !rules?.until) plays.push({ move: 'draw', card: null, color: null, score: plays[0].score });
     const unseen = fullDeck();
     for (const c of [...hand, top, ...seen, ...known.flatMap(h => h || [])]) {
       const i = unseen.indexOf(c);
@@ -358,10 +401,10 @@
     plays.sort((a, b) => b.chance - a.chance);
     // Drawing when I could play is an odd thing to be told, so it must be clearly better.
     if (plays[0].move === 'draw' && plays[0].chance < plays[1].chance + EDGE) [plays[0], plays[1]] = [plays[1], plays[0]];
-    return plays.map(p => ({ ...(p.move && { move: p.move }), card: p.card, color: p.color, chance: p.chance, why: explain(p, state) }));
+    return plays.map(p => ({ ...(p.move && { move: p.move }), ...(p.swap && { swap: p.swap }), card: p.card, color: p.color, chance: p.chance, why: explain(p, state) }));
   }
 
-  const api = { VERSION, COLORS, COLOR_NAMES, WEIGHTS, DUEL, lacks, isWild, copies, name, fullDeck, canPlay, stacks, stackable, legal, suggest, quick, sharp, OPEN, advise, finish, random, shuffle };
+  const api = { VERSION, COLORS, COLOR_NAMES, WEIGHTS, DUEL, lacks, isWild, copies, name, fullDeck, canPlay, stacks, stackable, legal, turnHands, swapHands, suggest, quick, sharp, OPEN, advise, finish, random, shuffle };
   if (typeof module !== 'undefined') module.exports = api;
   else root.CardSense = api;
 })(this);

@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import engine from '../../public/engine.js';
 
 export const MAX_PLAYERS = 10;
+export const RULES = ['two', 'four', 'mix', 'zero', 'seven', 'until'];   // see engine.js
 const WAIT = 3;   // cards to play before drawing on purpose is suggested again
 const CARDS = new Set(engine.fullDeck());
 const DAY = 24 * 60 * 60 * 1000;
@@ -83,7 +84,7 @@ export function act(table, me, msg) {
     for (const p of t.players) Object.assign(p, { count: 7, lack: {}, hand: null, handAt: 0, wait: 0 });
     // An older page doesn't send rules, so keep the last ones.
     const r = msg.rules ?? t.rules ?? {};
-    Object.assign(t, { due: 0, rules: { two: r.two === true, four: r.four === true, mix: r.mix === true } });
+    Object.assign(t, { due: 0, swaps: 0, rules: Object.fromEntries(RULES.map(k => [k, r[k] === true])) });
     Object.assign(t, { pile: [], deck: 108 - 7 * n - 1 });
     t.rec = { id: randomUUID(), code: t.code, started_at: new Date().toISOString(), players: t.players.map(p => p.name), tokens: t.players.map(p => p.token),
       first_seat: t.turn, start_top: t.top, start_color: t.color, moves: [], advice: {} };
@@ -94,6 +95,10 @@ export function act(table, me, msg) {
     must(engine.isWild(card) || color === card[0], 'That colour does not match the card.');
     // The table can't see hands, so the phone checks the wild draw four rule.
     must(engine.legal(card, { hand: [], top: t.top, color: t.color, due: t.due, rules: t.rules }), t.due ? `Stack on it or take ${t.due} cards.` : 'That card does not go on the top discard.');
+    // The hands move on a 0 or 7, unless it was the last card.
+    const zero = t.rules?.zero && card[1] === '0' && mine.count > 1, seven = t.rules?.seven && card[1] === '7' && mine.count > 1;
+    const other = n === 2 ? 1 - me : msg.with;
+    if (seven) must(Number.isInteger(other) && other !== me && t.players[other], 'Pick who to swap hands with.');
     remember('play', { card, color });
     mine.count--;
     mine.wait = Math.max(0, (mine.wait ?? 0) - 1);
@@ -114,11 +119,20 @@ export function act(table, me, msg) {
       if (engine.stackable(v, t.rules)) t.last.due = t.due;
       else { step = 2; t.last.hit = next.name; give(next, t.last.drew = t.due); t.due = 0; }
     }
+    if (zero || seven) {
+      const parts = t.players.map(({ count, hand, lack }) => ({ count, hand, lack }));
+      if (zero) engine.turnHands(n, t.dir, parts); else engine.swapHands(me, other, parts);
+      t.players.forEach((p, i) => Object.assign(p, parts[i], { handAt: (p.handAt ?? 0) + 1 }));
+      t.swaps = (t.swaps ?? 0) + 1;
+      t.last.swap = zero ? 'all' : t.players[other].name;
+    }
     t.turn = seat(step);
   } else if (msg.do === 'draw') {
     myTurn();
     must(!t.due, `Stack on it or take ${t.due} cards.`);
-    must(!t.drew, 'You already drew. Play the card or pass.');
+    if (!t.rules?.until) must(!t.drew, 'You already drew. Play the card or pass.');
+    const got = drawnCard(t, mine.hand?.length === mine.count ? mine.hand : null);
+    must(!got || !engine.canPlay(got, mine.hand, t.top, t.color), 'The card you drew fits, so play it.');
     remember('draw');
     // What they held before, to tell which card is the new one.
     t.held = mine.hand?.length === mine.count ? [...mine.hand] : null;
@@ -136,6 +150,7 @@ export function act(table, me, msg) {
   } else if (msg.do === 'pass') {
     myTurn();
     must(t.drew, 'Draw a card before you pass.');
+    must(!t.rules?.until || !deckLeft(t) && !t.pile?.length, 'Keep drawing until a card fits, then play it.');
     remember('pass');
     if (stuck()) engine.lacks.pass(mine.lack ??= {}, t.color);
     t.drew = false;
@@ -143,9 +158,11 @@ export function act(table, me, msg) {
   } else if (msg.do === 'undo') {
     must(t.before, 'There is nothing to undo.');
     const { players, v, ...was } = t.before;
-    const undone = t.last;
+    const undone = t.last, swaps = t.swaps ?? 0, moved = swaps !== (was.swaps ?? 0);
     Object.assign(t, was, { before: null, last: { id: t.v + 1, type: 'undo', by: mine.name, seat: me, undone } });
-    t.players.forEach((p, i) => { typeof players[i] === 'number' ? p.count = players[i] : Object.assign(p, players[i], { handAt: Math.max(p.handAt ?? 0, players[i].handAt ?? 0) }); });
+    t.players.forEach((p, i) => { typeof players[i] === 'number' ? p.count = players[i] : Object.assign(p, players[i], { handAt: Math.max(p.handAt ?? 0, players[i].handAt ?? 0) + (moved ? 1 : 0) }); });
+    // Taking back a swap moves the hands again.
+    t.swaps = moved ? swaps + 1 : swaps;
   } else if (msg.do === 'fix') {
     playing();
     checkTop(msg);
@@ -195,8 +212,11 @@ export function takeHand(table, me, hand, at = 0) {
     known: rivals.map(p => (p.hand && p.hand.length <= p.count ? p.hand : null)) }, 3000)[0] ?? null;
   if (best && t.rec?.advice) t.rec.advice[t.v] = { card: best.card, color: best.color, chance: best.chance };
   // The chance would hint at what others hold, so it goes in the record, not to the phone.
-  return { table: t, advice: best && { ...(best.move && { move: best.move }), card: best.card, color: best.color, why: best.why } };
+  return { table: t, advice: best && { ...(best.move && { move: best.move }), ...(best.swap && { with: t.players.indexOf(rivals[best.swap - 1]) }), card: best.card, color: best.color, why: best.why } };
 }
+
+// Counted from everything else, so it stays right when someone corrects their hand.
+const deckLeft = t => Math.max(0, 108 - 1 - (t.pile ?? []).length - t.players.reduce((n, p) => n + p.count, 0));
 
 // The card the current player just drew, or undefined if that isn't clear.
 function drawnCard(t, hand) {
@@ -209,11 +229,9 @@ function drawnCard(t, hand) {
 // What a phone is allowed to see: no secret tokens, and only your own hand.
 export function view(t, token) {
   const me = token ? t.players.findIndex(p => p.token === token) : -1;
-  // Counted from everything else, so it stays right when someone corrects their hand.
-  const deck = Math.max(0, 108 - 1 - (t.pile ?? []).length - t.players.reduce((n, p) => n + p.count, 0));
   return {
     app: engine.VERSION, code: t.code, v: t.v, round: t.round, id: t.rec?.id ?? null, status: t.status, turn: t.turn, dir: t.dir, top: t.top, color: t.color,
-    drew: t.drew, due: t.due ?? 0, rules: t.rules ?? {}, winner: t.winner, last: t.last, seen: t.pile ?? [], deck, canUndo: !!t.before,
+    drew: t.drew, due: t.due ?? 0, rules: t.rules ?? {}, winner: t.winner, last: t.last, seen: t.pile ?? [], deck: deckLeft(t), swaps: t.swaps ?? 0, canUndo: !!t.before,
     // Your own hand, so every copy of the page on your phone shows the same cards.
     me, hand: t.players[me]?.hand ?? null, handAt: t.players[me]?.handAt ?? 0, drawn: t.turn === me ? drawnCard(t, t.players[me]?.hand) ?? null : null,
     // ready: they have entered all their cards, so the advice can use them.

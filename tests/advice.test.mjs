@@ -166,6 +166,53 @@ test('stacking advice: only stacks or taking the cards, and nothing without a st
   assert.equal(plays[0].card, 'wF');
 });
 
+const HANDS = [['r0', 'r7', 'b1', 'b2', 'g1', 'g2', 'y1'], ['b3', 'b4', 'b6', 'b7', 'b8', 'g9', 'g8'], ['y3', 'y4', 'y6', 'y8', 'y9', 'g3', 'g4']];
+const dealt = (rules, n) => HANDS.slice(0, n).reduce((t, h, i) => takeHand(t, i, h, 1000 + i).table, withRules(rules, 'r5', n));
+
+test('a 0 passes every hand on, and undo brings them back', () => {
+  const t = play(dealt({ zero: true }, 3), 0, 'r0');
+  assert.deepEqual(t.players.map(p => p.hand), [HANDS[2], HANDS[0].slice(1), HANDS[1]]);
+  assert.deepEqual([t.players.map(p => p.count), t.turn, t.swaps], [[7, 6, 7], 1, 1]);
+  assert.deepEqual(view(t, 't1').hand, HANDS[0].slice(1));
+  assert(view(t, 't1').handAt > 1001);
+  const u = act(t, 1, { do: 'undo' });
+  assert.deepEqual([u.players.map(p => p.hand), u.swaps], [HANDS, 2]);
+  assert.deepEqual(play(dealt({}, 3), 0, 'r0').players[1].hand, HANDS[1]);
+});
+
+test('a 7 swaps with the person picked, but not on the last card', () => {
+  const go = (t, other) => act(t, 0, { do: 'play', card: 'r7', color: 'r', with: other });
+  const t = dealt({ seven: true }, 3), left = HANDS[0].filter(c => c !== 'r7');
+  assert.throws(() => go(t), /Pick who/);
+  assert.throws(() => go(t, 0), /Pick who/);
+  assert.deepEqual(go(t, 2).players.map(p => p.hand), [HANDS[2], HANDS[1], left]);
+  assert.deepEqual(go(dealt({ seven: true }, 2)).players[1].hand, left);
+  const last = takeHand(act(t, 0, { do: 'count', count: 1 }), 0, ['r7'], 3000).table;
+  assert.equal(go(last).winner, 'P0');
+});
+
+test('advice names who to swap with, and gives nothing else away', () => {
+  let t = act(dealt({ seven: true }, 3), 2, { do: 'count', count: 1 });
+  t = takeHand(t, 2, ['y3'], 5000).table;
+  const { advice, table } = takeHand(t, 0, HANDS[0], 5000);
+  assert.deepEqual([advice.card, advice.with], ['r7', 2]);
+  assert.match(advice.why.join(), /give away 6 cards and get 1 card/);
+  assert(!JSON.stringify([advice, view(table, 't0')]).includes('"y3"'));
+});
+
+test('draw until a card fits: keep going, then it must be played', () => {
+  let t = takeHand(withRules({ until: true }), 0, BO, 1).table;
+  t = act(t, 0, { do: 'draw' });
+  assert.throws(() => act(t, 0, { do: 'pass' }), /Keep drawing/);
+  t = takeHand(t, 0, [...BO, 'g1'], 2);
+  assert.equal(t.advice, null);
+  t = takeHand(act(t.table, 0, { do: 'draw' }), 0, [...BO, 'g1', 'r9'], 3);
+  assert.equal(t.advice.card, 'r9');
+  assert.throws(() => act(t.table, 0, { do: 'draw' }), /fits, so play it/);
+  assert.equal(play(t.table, 0, 'r9').players[0].count, 8);
+  assert.throws(() => act(act(withRules({}), 0, { do: 'draw' }), 0, { do: 'draw' }), /already drew/);
+});
+
 test('the draw pile count follows draws, corrections and reshuffles', () => {
   let t = start();
   assert.equal(view(t, 't0').deck, 93);
