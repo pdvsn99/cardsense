@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import lines from '../../public/lines.js';
 
 const VOICE = 'OiqPATYRLTttqAuBZCFK';   // Stacey Black, made in this project's own ElevenLabs account
-const MOST = 150;                       // new sentences a day, in case something goes wrong
+const MOST = 200;                       // new sentences a day, in case something goes wrong
 const no = (status, error) => ({ status, error });
 
 async function make(text, { key, voice }) {
