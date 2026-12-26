@@ -1,19 +1,28 @@
 # CardSense
 
-An UNO assistant. Enter your hand and the top discard, and it suggests the best card to play.
+An UNO assistant. Everyone joins the same game on their own phone, and each phone suggests the best card from its own hand.
 
-To try it, open `index.html` in any phone or computer browser. Keep it in the same folder as `engine.js`.
+## Playing together
+
+1. One person types their name and taps **Start a game**. They get a four-letter code.
+2. Everyone else opens the invite link, or taps **Join a game** and types the code.
+3. Anyone sets the first discard and who goes first.
+4. Each person enters their own 7 cards, then taps what they do on their turn.
+
+The phones share the top discard, whose turn it is, the direction and how many cards each player holds. Your cards never leave your phone. Games disappear from use a day after the last tap.
+
+To run it on a computer: `npm install`, then `npm run dev`.
 
 ## The parts
 
 | Part | What it does | Status |
 | --- | --- | --- |
-| Advice engine (`engine.js`) | Picks the best card | Working |
-| Advice screen (`index.html`) | Where you tap in cards and read the advice | Working |
+| Advice engine (`public/engine.js`) | Picks the best card | Working |
+| Screens (`public/index.html`, `public/app.js`) | Where you join a game, tap in cards and read the advice | Working |
 | Card recognition | A phone camera names the cards it sees | Not started |
 | Phone stand | 3D printed holder facing a player's hand | Not started |
 | Pile stand | Taller holder so a spare phone looks down at the piles | Not started |
-| Game link | Shares the top card and card counts between phones, but never anyone's hand | Not started |
+| Shared table (`netlify/`) | Keeps every phone in a game in step, without anyone's hand | Working |
 | Learning | Saves finished rounds and adjusts the strategy | Not started |
 
 ## How the advice works
@@ -33,6 +42,6 @@ Official rules. It does not cover challenging a wild draw four, and it doesn't y
 
 ## Checks
 
-    node --test tests/*.test.js
+    npm test
     node tools/simulate.js
     node tools/simulate.js --tune

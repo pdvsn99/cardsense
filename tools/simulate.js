@@ -2,7 +2,7 @@
 //   node tools/simulate.js            compare the advice with simpler players (several minutes)
 //   node tools/simulate.js 4 casual   just one comparison (a minute or two)
 //   node tools/simulate.js --tune   search for better weights, then check them
-const E = require('../engine.js');
+const E = require('../public/engine.js');
 const { Worker, isMainThread, parentPort, workerData } = require('worker_threads');
 const cores = require('os').availableParallelism();
 

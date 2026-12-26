@@ -1,7 +1,7 @@
 // Run with: node --test tests/
 const test = require('node:test');
 const assert = require('node:assert');
-const E = require('../engine.js');
+const E = require('../public/engine.js');
 const S = require('../tools/simulate.js');
 const state = (hand, top, others = [7, 7, 7], color = top[0]) => ({ hand, top, color, others });
 
