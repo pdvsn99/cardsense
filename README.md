@@ -25,7 +25,8 @@ To run it on a computer: `npm install`, then `npm run dev`.
 | --- | --- | --- |
 | Advice engine (`public/engine.js`) | Picks the best card | Working |
 | Screens (`public/index.html`, `public/app.js`) | Where you join a game, tap in cards and read the advice | Working |
-| Card recognition | A phone camera names the cards it sees | Not started |
+| Card recognition (`public/reader.js`, `public/camera.html`) | A phone camera names the cards it sees | Being tried out |
+| Table screen (`public/table.html`) | A shared tablet follows the camera and suggests the best move | Being tried out |
 | Phone stand | 3D printed holder facing a player's hand | Not started |
 | Pile stand | Taller holder so a spare phone looks down at the piles | Not started |
 | Shared table (`netlify/`) | Keeps every phone in a game in step, without anyone's hand | Working |
@@ -60,6 +61,8 @@ Phones reload themselves when the site changes, at a quiet moment. After changin
 
 ## Reading cards with a camera (in progress)
 
-`camera.html` is a test page. Open it on the phone above the table and start the camera, then open it on another screen and type the code. The phone reads the cards itself with `public/reader.js` (colour areas, tilted ovals, and comparing symbols with `public/symbols.js`; no AI service). The picture goes straight from the phone to the watching screen. The server only keeps the card names and places, and passes on the two devices' connection details (`netlify/lib/camera.mjs`).
+`camera.html` reads the cards. Open it on the phone above the table and start the camera, then open it on another screen and type the code. The phone reads the cards itself with `public/reader.js` (colour areas, tilted ovals, and comparing symbols with `public/symbols.js`; no AI service). The picture goes straight from the phone to the watching screen. The server only keeps the card names and places, and passes on the two devices' connection details (`netlify/lib/camera.mjs`).
 
-Not done yet: testing on a real table, and joining this to the game. The plan is a phone looking down at both hands (face up) and the discard pile, and a tablet both players share, showing whose turn it is and the best move.
+`table.html` is the shared screen for two players with their cards face up, one hand on each side of the picture and the discard pile in the middle. `public/watcher.js` compares several readings in a row with the game and suggests what happened (played, drew, picked up), and the players confirm with a tap. It holds both players' places in an ordinary game, so rules, advice, undo and saving use the same server code. It also says whose turn it is out loud.
+
+Not done yet: hiding the hands from each other, and cards that partly cover one another.

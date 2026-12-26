@@ -221,6 +221,15 @@
       const rank = Object.entries(best).sort((p, q) => q[1] - p[1]);
       const [name, score] = rank[0] || [null, 0], sure = score - (rank[1] ? rank[1][1] : 0);
       const ok = score > ENOUGH && sure > 0.04;
+      // An unnamed piece with black all round it is part of a card's back or of a wild.
+      if (!ok) {
+        let black = 0;
+        for (let i = 0; i < 48; i++) {
+          const t = i / 48 * 2 * Math.PI, X = Math.round(o.x + Math.cos(t) * o.a * 1.25), Y = Math.round(o.y + Math.sin(t) * o.a * 1.25);
+          if (X >= 0 && Y >= 0 && X < w && Y < h && cls[Y * w + X] === 5) black++;
+        }
+        if (black > 14) continue;
+      }
       cards.push({ card: ok ? color + name : null, color, guess: name, x: o.x, y: o.y, size: o.a * 2.1, score, sure, oval: o, grid: g });
     }
     // Drop coloured specks: unlike any symbol, and far smaller than the real cards.

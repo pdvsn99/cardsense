@@ -80,7 +80,7 @@
     let answered = '', last = 0;
     for (;; await wait(1200)) {
       const linked = pipe?.readyState === 'open';
-      say(linked ? 'Your other screen is watching.' : 'To watch on your PC, open this same page there and type the code.');
+      say(linked ? 'Your other screen is watching.' : 'Type this code on the shared tablet.');
       // Once the two are linked, the server is only needed now and then, in case the screen reloads.
       if (document.hidden || (linked && Date.now() - last < 8000)) continue;
       try {

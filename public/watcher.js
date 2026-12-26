@@ -44,6 +44,9 @@
       .sort((p, q) => (p === top) - (q === top));
 
     const mine = hands[turn], down = played(turn);
+    // An arm across the table hides cards. Wait for it to move before asking anything.
+    const gone = minus(mine, seen[turn]);
+    if (gone.length > 3) return { type: 'hint', why: 'hidden', seat: turn, cards: gone };
     const fits = down.find((c) => engine.legal(c, { hand: mine, top, color, due, rules }));
     if (fits) return { type: 'play', seat: turn, card: fits };
     if (down.length && down[0] !== top) return { type: 'hint', why: 'illegal', seat: turn, card: down[0] };

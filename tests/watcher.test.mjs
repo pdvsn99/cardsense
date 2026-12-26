@@ -63,3 +63,9 @@ test('with stacking, spots both stacking and taking', () => {
   assert.deepEqual(notice(g, all(g, { 0: ['b2'], 2: ['rD'] })), { type: 'play', seat: 0, card: 'rD' });
   assert.deepEqual(notice(g, all(g, { 0: ['rD', 'b2', 'g1', 'g2'] })), { type: 'take', seat: 0, cards: ['g1', 'g2'] });
 });
+
+test('an arm hiding most of a hand is not a play, even if a matching card is in the middle', () => {
+  const hand = ['r7', 'b2', 'g4', 'y5', 'b9'], g = game({ hands: [hand, ['y1', 'y2']], counts: [5, 2] });
+  assert.equal(notice(g, all(g, { 0: ['b9'], 2: ['r3', 'r7'] })).why, 'hidden');
+  assert.equal(notice(g, all(g, { 0: hand.slice(1), 2: ['r7'] })).type, 'play');
+});
