@@ -1,5 +1,6 @@
-// The shared table: everything both phones can see. Nobody's hand is ever sent
-// here, only how many cards they hold.
+// The shared table: everything both phones can see. While a round is being played
+// nobody's hand is sent here, only how many cards they hold.
+import { randomUUID } from 'node:crypto';
 import engine from '../../public/engine.js';
 
 export const MAX_PLAYERS = 10;
@@ -23,7 +24,7 @@ const checkTop = ({ top, color }) => {
 
 export function newTable(code, name, token, now = Date.now()) {
   return { code, v: 1, round: 0, status: 'lobby', players: [{ name: cleanName(name), token, count: 0 }],
-    turn: 0, dir: 1, top: null, color: 'r', drew: false, winner: null, last: null, before: null, at: now };
+    turn: 0, dir: 1, top: null, color: 'r', drew: false, winner: null, last: null, before: null, rec: null, done: [], at: now };
 }
 
 export const expired = (t, now = Date.now()) => now - t.at > DAY;
@@ -51,6 +52,14 @@ export function act(table, me, msg) {
     const { before, ...was } = table;
     t.before = { ...was, players: table.players.map(p => p.count) };
     t.last = { id: t.v + 1, type, by: mine.name, seat: me, ...extra };
+    t.rec?.moves.push({ v: t.v, seat: me, type, ...extra, top: t.top, top_color: t.color, dir: t.dir, counts: t.players.map(p => p.count) });
+  };
+
+  // Keep the last few finished rounds until every phone has sent its hands.
+  const finish = winner => {
+    if (!t.rec) return;
+    Object.assign(t.rec, { winner_seat: winner, finished_at: new Date().toISOString() });
+    t.done = [...(t.done ?? []).filter(r => r.id !== t.rec.id), t.rec].slice(-3);
   };
 
   if (msg.do === 'start') {
@@ -60,6 +69,8 @@ export function act(table, me, msg) {
     must(Number.isInteger(msg.turn) && t.players[msg.turn], 'Pick who goes first.');
     Object.assign(t, { status: 'playing', round: t.round + 1, top: msg.top, color: msg.color, turn: msg.turn, dir: 1, drew: false, winner: null, before: null, last: null });
     for (const p of t.players) p.count = 7;
+    t.rec = { id: randomUUID(), code: t.code, started_at: new Date().toISOString(), players: t.players.map(p => p.name), tokens: t.players.map(p => p.token),
+      first_seat: t.turn, start_top: t.top, start_color: t.color, moves: [] };
   } else if (msg.do === 'play') {
     myTurn();
     const { card, color } = msg;
@@ -70,7 +81,7 @@ export function act(table, me, msg) {
     remember('play', { card, color });
     mine.count--;
     Object.assign(t, { top: card, color, drew: false });
-    if (mine.count <= 0) { mine.count = 0; t.status = 'over'; t.winner = mine.name; return stamp(t); }
+    if (mine.count <= 0) { mine.count = 0; t.status = 'over'; t.winner = mine.name; finish(me); return stamp(t); }
     const v = card[1];
     let step = 1;
     if (v === 'R') { if (n === 2) step = 2; else t.dir = -t.dir; }
@@ -109,9 +120,12 @@ export function act(table, me, msg) {
     mine.count = msg.count;
   } else if (msg.do === 'end') {
     playing();
+    finish(null);
     Object.assign(t, { status: 'over', winner: null, before: null, last: null });
   } else if (msg.do === 'leave') {
     t.players.splice(me, 1);
+    // The seats no longer match, so an unfinished round is not saved.
+    if (t.status === 'playing') t.rec = null;
     const left = t.players.length;
     if (left) {
       if (me < t.turn || (me === t.turn && t.dir === -1)) t.turn--;
@@ -126,7 +140,7 @@ export function act(table, me, msg) {
 // What a phone is allowed to see: no secret tokens.
 export function view(t, token) {
   return {
-    code: t.code, v: t.v, round: t.round, status: t.status, turn: t.turn, dir: t.dir, top: t.top, color: t.color,
+    code: t.code, v: t.v, round: t.round, id: t.rec?.id ?? null, status: t.status, turn: t.turn, dir: t.dir, top: t.top, color: t.color,
     drew: t.drew, winner: t.winner, last: t.last, canUndo: !!t.before,
     me: token ? t.players.findIndex(p => p.token === token) : -1,
     players: t.players.map(({ name, count }) => ({ name, count })),

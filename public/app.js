@@ -62,7 +62,13 @@ function saveSeat(change) { seat = { ...seat, ...change }; remember('cardsense-s
 function receive(g) {
   if (game && g.v < game.v) return;
   game = g;
-  if (g.round !== seat.round) { saveSeat({ round: g.round, hand: [], last: 0 }); ui.setup = ui.sel = null; ui.mode = 'hand'; message = ''; }
+  if (g.round !== seat.round) {
+    // The next round began before this phone saw the last one end.
+    if (seat.open) queueRound();
+    saveSeat({ round: g.round, hand: [], last: 0, turns: [], id: g.id, open: false }); ui.setup = ui.sel = null; ui.mode = 'hand'; message = '';
+  }
+  if (g.status === 'playing' && !seat.open) saveSeat({ open: true, id: g.id });
+  if (g.status === 'over' && seat.open) { queueRound(); saveSeat({ open: false }); }
   const l = g.last;
   if (l && l.id > (seat.last || 0)) {
     // My own play was undone, so the card comes back to my hand.
@@ -87,8 +93,41 @@ async function poll() {
     } catch { if (!lost) { lost = true; draw(); } }
   }
 }
-const loop = async () => { await poll(); setTimeout(loop, 2500); };
+const loop = async () => { await poll(); if (!document.hidden) await sendRounds(); setTimeout(loop, 2500); };
 document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+
+// ---------- Saving finished rounds ----------
+// Hands stay on this phone until the round is over, then wait here until they are saved.
+let unsent = recall('cardsense-unsent') || [], sending = false, retryAt = 0;
+function queueRound() {
+  const { code, token, id, turns } = seat;
+  if (!id) return;
+  unsent = [...unsent.filter(r => r.id !== id), { code, token, id, turns: turns || [] }].slice(-5);
+  remember('cardsense-unsent', unsent);
+  retryAt = 0;
+}
+async function sendRounds() {
+  if (sending || !unsent.length || Date.now() < retryAt) return;
+  sending = true;
+  const r = unsent[0];
+  try {
+    const { status } = await send({ do: 'log', ...r });
+    if (status >= 500) retryAt = Date.now() + 30000;
+    else {
+      // Saved, or too old to save. Undo may have queued a newer copy meanwhile.
+      unsent = unsent.filter(x => x !== r);
+      remember('cardsense-unsent', unsent.length ? unsent : null);
+      if (status === 200 && game?.status === 'over' && game.id === r.id) { message = 'Round saved.'; draw(); }
+    }
+  } catch { retryAt = Date.now() + 30000; }
+  sending = false;
+}
+// What I held and was told, noted just before I tap a move.
+function noteTurn() {
+  const p = advice(myState())[0];
+  return { v: game.v, hand: seat.hand.slice(), advice: p ? { card: p.card, color: p.color, chance: p.chance } : null };
+}
+const keepTurn = note => saveSeat({ turns: [...(seat.turns || []), note] });
 
 // ---------- Screens ----------
 function draw() {
@@ -115,7 +154,7 @@ function drawHome() {
   const name = esc(recall('cardsense-name') || '');
   const nameBox = `<div><label for="name">Your name</label><input id="name" maxlength="16" autocomplete="given-name" value="${name}"></div>`;
   if (joining) return [bar() + `<p class="hero">Join game ${joining}</p><p>You will see the same table as everyone else. Only you see your cards.</p>`,
-    `<section class="stack">${nameBox}<div class="row"><button class="main" data-do="join" ${busy ? 'disabled' : ''}>Join game</button><button data-do="nojoin">Not this game</button></div></section>`];
+    `<section class="stack">${nameBox}<div class="row"><button class="main" data-do="join" ${busy ? 'disabled' : ''}>Join game</button><button data-do="nojoin">Not this game</button></div>${SAVED}</section>`];
   return [bar() + '<p class="hero">Play UNO together</p><p>One of you starts a game. Everyone else joins it with the code. Each phone then suggests the best card from its own hand.</p>',
     `<section class="stack">${nameBox}
       <div><h2>Start a game</h2><p class="quiet">You get a code to share.</p><button class="main gap" data-do="create" ${busy ? 'disabled' : ''}>Start a game</button></div>
@@ -123,6 +162,7 @@ function drawHome() {
       <div><h2>Only one phone?</h2><p class="quiet">Get advice for your own hand and enter everything yourself.</p><button class="gap" data-do="solo">Use one phone</button></div></section>`];
 }
 
+const SAVED = '<p class="quiet gap">When a round ends, it is saved with player names and everyone\'s cards, to improve the advice. Nobody can see your cards while you play.</p>';
 const inviteButton = () => '<button data-do="copy">Copy invite link</button>';
 const names = () => game.players.map((p, i) => esc(p.name) + (i === game.me ? ' (you)' : ''));
 
@@ -136,7 +176,7 @@ function drawLobby() {
   return [top, `<section><h2>${cards(game.players.length).replace('card', 'player')} in this game</h2>
     <ul class="people">${names().map(n => `<li class="now">${n}</li>`).join('')}</ul>
     <p class="quiet gap">${enough ? 'Everyone here? Deal 7 cards each and turn over the first discard. Then any one of you taps the button.' : 'Waiting for someone to join. On the other phone, open the invite link, or tap Join a game and type the code.'}</p>
-    <button class="main gap" data-do="setup" ${enough ? '' : 'disabled'}>${over ? 'Start next round' : 'Start the round'}</button></section>`];
+    <button class="main gap" data-do="setup" ${enough ? '' : 'disabled'}>${over ? 'Start next round' : 'Start the round'}</button>${SAVED}</section>`];
 }
 
 // Used to start a round, and to put the table right if someone forgot to tap.
@@ -209,7 +249,7 @@ function drawTable() {
   const chosen = !c ? '' : `<div class="note"><h3>${cap(E.name(c))}</h3>${blocked && `<p>${blocked}</p>`}${fits && E.isWild(c) ? `<p>Play it and call a colour:</p>${colours('data-call', '', off)}` : ''}
     <div class="row gap">${fits && !E.isWild(c) ? `<button class="main" data-call="${c[0]}" ${off}>I played this</button>` : ''}<button data-do="remove">Take it out of my hand</button></div></div>`;
   const wrong = short && seat.hand.length ? `<p class="quiet gap">Is what you entered right? <button data-do="count" ${off}>I really hold ${cards(seat.hand.length)}</button></p>` : '';
-  const hand = `<section><h2>Your hand</h2><p class="quiet">${short > 0 ? `${seat.hand.length} of ${me.count} cards entered.` : 'Only you can see this. Tap a card to play it or take it out.'}</p>
+  const hand = `<section><h2>Your hand</h2><p class="quiet">${short > 0 ? `${seat.hand.length} of ${me.count} cards entered.` : 'Only you can see this while you play. Tap a card to play it or take it out.'}</p>
     <div class="row" id="hand">${seat.hand.map((x, i) => card(x, (ui.sel ?? (best ? seat.hand.indexOf(best.card) : -1)) === i ? 'best' : '', `data-i="${i}"`)).join('')}</div>${chosen}${wrong}<p id="say" role="status">${message}</p></section>`;
   const add = `<section><h2>${short > 0 ? `Add ${cards(short)}` : 'Add a card'}</h2><div class="gap">${picker()}</div></section>`;
   return [top, short > 0 ? hand + add : hand + compare(plays) + add, game.color];
@@ -281,7 +321,9 @@ function enter(r) {
   history.replaceState(null, '', location.pathname);
 }
 function playCard(c, color) {
+  const note = noteTurn();
   tell({ do: 'play', card: c, color }, () => {
+    keepTurn(note);
     const hand = seat.hand.slice();
     hand.splice(hand.indexOf(c), 1);
     saveSeat({ hand });
@@ -309,8 +351,8 @@ const GAME = {
   start() { const { top, color, turn } = ui.setup; tell({ do: 'start', top, color, turn }, () => { ui.setup = null; }); },
   savefix() { const { top, color, turn, dir } = ui.setup; tell({ do: 'fix', top, color, turn, dir }, () => { ui.setup = null; }); },
   best(called) { const p = advice(myState())[0]; playCard(p.card, called || p.color); },
-  draw() { tell({ do: 'draw' }); },
-  pass() { tell({ do: 'pass' }); },
+  draw() { const note = noteTurn(); tell({ do: 'draw' }, () => keepTurn(note)); },
+  pass() { const note = noteTurn(); tell({ do: 'pass' }, () => keepTurn(note)); },
   undo() { tell({ do: 'undo' }); },
   end() { ui.menu = false; tell({ do: 'end' }); },
   leave() { ui.menu = false; tell({ do: 'leave' }, () => { forget(); message = ''; }); },

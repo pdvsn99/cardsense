@@ -25,7 +25,8 @@ export async function localStore() {
   return { store, stop: () => server.stop() };
 }
 
-export async function serve(port = 8888) {
+// Rounds are only printed here, never sent to the real history.
+export async function serve(port = 8888, save = async r => console.log('Finished round:', r.players.join(', '), r.turns.length, 'turns')) {
   const { store, stop } = await localStore();
   const web = createServer(async (req, res) => {
     const { pathname } = new URL(req.url, 'http://x');
@@ -33,7 +34,7 @@ export async function serve(port = 8888) {
       if (pathname === '/api/game') {
         let raw = '';
         for await (const part of req) raw += part;
-        const { status, body } = await handle(store, JSON.parse(raw));
+        const { status, body } = await handle(store, JSON.parse(raw), save);
         return res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
       }
       const file = pathname === '/' ? 'index.html' : pathname.slice(1);

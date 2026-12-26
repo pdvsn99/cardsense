@@ -1,4 +1,5 @@
 import { randomBytes, randomInt } from 'node:crypto';
+import { finishedRound } from './history.mjs';
 import { newTable, join, act, view, expired, Oops } from './table.mjs';
 
 // No letters that look or sound alike.
@@ -7,7 +8,8 @@ const makeCode = () => Array.from({ length: 4 }, () => LETTERS[randomInt(LETTERS
 const reply = (status, body) => ({ status, body });
 
 // store: a Netlify Blobs store with strong consistency.
-export async function handle(store, msg) {
+// save: puts a finished round in the history, and throws if it can't.
+export async function handle(store, msg, save) {
   try {
     if (msg.do === 'create') {
       const token = randomBytes(16).toString('hex');
@@ -31,6 +33,15 @@ export async function handle(store, msg) {
       const t = found.data;
       let token = String(msg.token ?? ''), next;
       if (msg.do === 'see') return reply(200, { game: view(t, token) });
+      if (msg.do === 'log') {
+        const round = finishedRound(t, token, msg);
+        if (!round) return reply(410, { error: 'That round can no longer be saved.' });
+        try { await save(round); } catch (e) {
+          console.error('Round not saved:', e.message);
+          return reply(503, { error: 'Could not save the round yet.' });
+        }
+        return reply(200, { saved: true });
+      }
       if (msg.do === 'join') {
         token = randomBytes(16).toString('hex');
         next = join(t, msg.name, token);

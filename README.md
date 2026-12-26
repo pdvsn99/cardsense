@@ -9,7 +9,13 @@ An UNO assistant. Everyone joins the same game on their own phone, and each phon
 3. Anyone sets the first discard and who goes first.
 4. Each person enters their own 7 cards, then taps what they do on their turn.
 
-The phones share the top discard, whose turn it is, the direction and how many cards each player holds. Your cards never leave your phone. Games disappear from use a day after the last tap.
+The phones share the top discard, whose turn it is, the direction and how many cards each player holds. Your cards stay on your phone until the round ends. Games disappear from use a day after the last tap.
+
+## Saved rounds
+
+When a round ends, each phone sends the hands it held, and the round is saved in Supabase: player names, every move, the hands, what the app advised and who won. The website can add rounds but not read them. Rounds are not saved in one-phone mode, or if someone leaves partway through.
+
+The server needs `ROUND_SECRET` set in Netlify. Only its fingerprint is stored in Supabase.
 
 To run it on a computer: `npm install`, then `npm run dev`.
 
@@ -23,7 +29,8 @@ To run it on a computer: `npm install`, then `npm run dev`.
 | Phone stand | 3D printed holder facing a player's hand | Not started |
 | Pile stand | Taller holder so a spare phone looks down at the piles | Not started |
 | Shared table (`netlify/`) | Keeps every phone in a game in step, without anyone's hand | Working |
-| Learning | Saves finished rounds and adjusts the strategy | Not started |
+| Round history (`supabase/`) | Saves finished rounds, so there is something to learn from | Working |
+| Learning | Uses saved rounds to improve the advice | Not started |
 
 ## How the advice works
 
