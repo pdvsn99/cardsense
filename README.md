@@ -40,11 +40,13 @@ In a shared game the server uses everyone's real cards, so it knows which colour
 
 If someone still has cards to enter, it guesses only the missing ones, and the phone says the advice is weaker.
 
-In a shared game it can also suggest drawing on purpose, or keeping the card you drew, when that is clearly better. In `turns`, those have an `advice_chance` but no `advice_card`.
+In a shared game it can suggest drawing on purpose when that is clearly better, but not again until you have played three more cards. If everyone does it all the time, rounds drag on and nobody gains. In `turns`, that shows as an `advice_chance` with no `advice_card`.
 
 Measured at a few hundred mid-game moments, compared with the first version: using everyone's cards made each choice about 4 to 5% more likely to win the round, and 4 to 8% for wilds.
 
-Official rules. It does not cover challenging a wild draw four.
+Tried and dropped: looking ahead with a search tree (Monte Carlo tree search). Over 1,071 two-player deals, each played twice with the sides swapped, it won 50.0% (+/- 1.8) against the current engine and took longer.
+
+Official rules, plus house rules chosen when a round is set up: stacking (+2 on +2, +4 on +4, +4 on +2), everyone passing hands on a 0, picking who to swap hands with on a 7, and drawing until a card fits. A stacked +4 can be played whatever else you hold. When hands are swapped, the server moves the cards already entered, so nobody types them in again. One-phone mode has no house rules. In `turns`, someone taking a stack is a `take`. It does not cover challenging a wild draw four.
 
 ## Updates
 

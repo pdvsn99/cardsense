@@ -69,7 +69,7 @@ function receive(g) {
   if (g.round !== seat.round) {
     // The next round began before this phone saw the last one end.
     if (seat.open) queueRound();
-    saveSeat({ round: g.round, hand: [], last: 0, turns: [], id: g.id, open: false, dirty: false, handAt: 0 }); ui.setup = ui.sel = null; ui.mode = 'hand'; message = '';
+    saveSeat({ round: g.round, hand: [], last: 0, turns: [], id: g.id, open: false, dirty: false, handAt: 0, swaps: g.swaps ?? 0 }); ui.setup = ui.sel = null; ui.mode = 'hand'; message = '';
   }
   if (g.status === 'playing' && !seat.open) saveSeat({ open: true, id: g.id });
   if (g.status === 'over' && seat.open) { queueRound(); saveSeat({ open: false }); }
@@ -80,6 +80,12 @@ function receive(g) {
       if (!g.hand) saveSeat({ hand: sorted([...seat.hand, l.undone.card]) });
     saveSeat({ last: l.id });
     ui.sel = null;
+  }
+  // Hands were swapped, so mine is now whatever the server says I was given.
+  if ((g.swaps ?? 0) !== (seat.swaps ?? 0)) {
+    saveSeat({ swaps: g.swaps ?? 0, hand: sorted(g.hand || []), dirty: false, handAt: g.handAt });
+    ui.sel = null;
+    message = l?.type === 'undo' ? 'The swap was undone, so you have your old cards back.' : `Hands were swapped. ${g.hand ? 'These are the cards you hold now.' : 'Add the cards you hold now.'}`;
   }
   // The server's copy of my hand wins, unless I am in the middle of changing it.
   if (g.hand && !seat.dirty && g.handAt >= (seat.handAt || 0) && sorted(g.hand).join() !== seat.hand.join()) {
@@ -164,7 +170,7 @@ async function sendHand() {
   const again = told.v === game.v;
   told = { key, v: game.v, waiting: true };
   let r = null;
-  try { r = await send({ do: 'hand', code: seat.code, token: seat.token, v: game.v, hand: seat.hand, at: seat.handAt || 0, moves: true }); } catch {}
+  try { r = await send({ do: 'hand', code: seat.code, token: seat.token, v: game.v, hand: seat.hand, at: seat.handAt || 0 }); } catch {}
   if (told.key !== key) return;
   if (r?.status === 409) { told = { key: '' }; if (r.game) receive(r.game); draw(); return; }
   // If the server can't be reached, the phone works it out from what it can see.
@@ -183,7 +189,7 @@ function tableAdvice() {
 function draw() {
   // Redrawing replaces everything, so keep typing and keyboard focus.
   const typed = [...document.querySelectorAll('input')].map(i => [i.id, i.value]);
-  const f = document.activeElement, focus = f?.id ? '#' + f.id : ['k', 'c', 'i', 'bestcall', 'call', 'color', 'first', 'n', 'do'].filter(k => f?.dataset?.[k] !== undefined)
+  const f = document.activeElement, focus = f?.id ? '#' + f.id : ['k', 'c', 'i', 'bestcall', 'call', 'color', 'first', 'rule', 'n', 'do'].filter(k => f?.dataset?.[k] !== undefined)
     .map(k => `[data-${k}="${f.dataset[k]}"]`).join('') + (f?.dataset?.d ? `[data-d="${f.dataset.d}"]` : '');
   const text = lost && seat ? 'No connection. Trying again…' : error;
   $('error').hidden = !text;
@@ -195,6 +201,7 @@ function draw() {
   $('main').innerHTML = main;
   for (const [id, value] of typed) if ($(id)) $(id).value = value;
   if (focus) document.querySelector(focus)?.focus({ preventScroll: true });
+  if (!game?.drew && !drawn.length) ui.got = null;
   if (!busy) sendHand();
 }
 
@@ -230,6 +237,9 @@ function drawLobby() {
     <button class="main gap" data-do="setup" ${enough ? '' : 'disabled'}>${over ? 'Start next round' : 'Start the round'}</button>${SAVED}</section>`];
 }
 
+const RULES = { two: 'Stack +2 on +2', four: 'Stack +4 on +4', mix: 'Stack +4 on +2', zero: 'Everyone passes hands on a 0', seven: 'Pick who to swap hands with on a 7', until: 'Draw until you can play' };
+const rulesOn = r => Object.keys(RULES).filter(k => r?.[k]).map(k => RULES[k]);
+
 // Used to start a round, and to put the table right if someone forgot to tap.
 function drawSetup() {
   const d = ui.setup, fix = d.fix, ready = d.top && d.color && d.turn !== null;
@@ -238,20 +248,23 @@ function drawSetup() {
     <button class="main gap" data-do="${fix ? 'savefix' : 'start'}" ${ready && !busy ? '' : 'disabled'}>${fix ? 'Save for everyone' : 'Start for everyone'}</button></div></div>`;
   return [top, `<section><h2>${fix ? 'Whose turn is it?' : 'Who goes first?'}</h2><div class="row gap">${names().map((n, i) => `<button data-first="${i}" class="${d.turn === i ? 'main' : ''}" aria-pressed="${d.turn === i}">${n}</button>`).join('')}</div>
     ${fix && game.players.length > 2 ? `<div class="row gap"><button data-do="dir">Swap direction</button><span class="quiet">Next after ${esc(game.players[d.turn].name)}: ${esc(game.players[(d.turn + d.dir + game.players.length) % game.players.length].name)}</span></div>` : ''}</section>
+    ${fix ? '' : `<section><h2>House rules</h2><p class="quiet">Tap to turn on. With all of them off, you play the official rules.</p><div class="row gap">${Object.keys(RULES).map(k =>
+      `<button data-rule="${k}" class="${d.rules[k] ? 'main' : ''}" aria-pressed="${!!d.rules[k]}">${RULES[k]}: ${d.rules[k] ? 'on' : 'off'}</button>`).join('')}</div></section>`}
     <section><h2>Top discard</h2><p class="quiet">Tap the card on top of the pile.</p>${d.top && E.isWild(d.top) ? `<div class="note"><h3>Which colour was called?</h3>${colours('data-color', d.color)}</div>` : ''}<div class="gap">${picker()}</div></section>`, d.top ? d.color || '' : ''];
 }
 
 const inOrder = () => { const n = game.players.length; return Array.from({ length: n - 1 }, (_, k) => game.players[(((game.me + game.dir * (k + 1)) % n) + n) % n]); };
-const myState = () => ({ hand: seat.hand, top: game.top, color: game.color, others: inOrder().map(p => p.count), seen: game.seen, only: game.drawn || undefined });
+const myState = () => ({ hand: seat.hand, top: game.top, color: game.color, others: inOrder().map(p => p.count), seen: game.seen, only: game.drawn || undefined, due: game.due, rules: game.rules });
 
 function lastMove() {
   const l = game.last;
-  if (!l) return '';
+  if (!l) return game.players.some(p => p.count !== 7) ? '' : `${game.turn === game.me ? 'You go' : esc(game.players[game.turn].name) + ' goes'} first. ${rulesOn(game.rules).length ? `House rules: ${rulesOn(game.rules).join('. ')}.` : 'Official rules.'}`;
   const who = l.seat === game.me ? 'You' : esc(l.by);
   const hit = l.hit && (game.players[game.me].name === l.hit ? 'You' : esc(l.hit));
   if (l.type === 'play') return `${who} played ${E.name(l.card)}${E.isWild(l.card) ? ' and called ' + E.COLOR_NAMES[l.color] : ''}.` +
-    (l.drew ? ` ${hit} must draw ${l.drew} and miss a turn.` : l.hit ? ` ${hit} ${hit === 'You' ? 'miss' : 'misses'} a turn.` : '');
-  return { draw: `${who} drew a card.`, pass: `${who} passed.`, fix: `${who} fixed the table.`, count: `${who} corrected how many cards they hold.`, undo: `${who} undid the last move.` }[l.type] || '';
+    (l.swap === 'all' ? ' Everyone passed their hand on.' : l.swap ? ` ${who === 'You' ? 'You' : 'They'} swapped hands with ${game.players[game.me].name === l.swap ? 'you' : esc(l.swap)}.` : '') +
+    (l.due ? ` The next player must stack or take ${l.due}.` : l.drew ? ` ${hit} must draw ${l.drew} and miss a turn.` : l.hit ? ` ${hit} ${hit === 'You' ? 'miss' : 'misses'} a turn.` : '');
+  return { draw: `${who} drew a card.`, take: `${who} took ${cards(l.drew)} and ${who === 'You' ? 'miss' : 'misses'} a turn.`, pass: `${who} passed.`, fix: `${who} fixed the table.`, count: `${who} corrected how many cards they hold.`, undo: `${who} undid the last move.` }[l.type] || '';
 }
 
 let thought = {};
@@ -262,10 +275,14 @@ function advice(state) {
   return thought.plays;
 }
 
-const reasons = p => `<h2>${p.move === 'draw' ? 'Draw instead of playing' : p.move === 'pass' ? 'Keep it and pass' : `Play ${E.name(p.card)}${E.isWild(p.card) ? ', call ' + E.COLOR_NAMES[p.color] : ''}`}</h2><ul class="why">${p.why.map(w => `<li>${w}</li>`).join('')}</ul>`;
+const reasons = p => `<h2>${p.move === 'draw' ? 'Draw instead of playing' : p.move === 'take' ? `Take the ${cards(game.due)}` : `${solo || !game.due ? 'Play' : 'Stack your'} ${E.name(p.card)}`}${!p.card ? '' : E.isWild(p.card) ? ', call ' + E.COLOR_NAMES[p.color] : ''}${p.with >= 0 ? `, swap with ${esc(game.players[p.with].name)}` : ''}</h2><ul class="why">${p.why.map(w => `<li>${w}</li>`).join('')}</ul>`;
+// Everyone else, to pick who to swap hands with on a 7.
+const swapWith = (attr, on, off = '', more = '') => `<div class="row gap">${game.players.map((p, i) => (i === game.me ? '' :
+  `<button class="${i === on ? 'main' : ''}" ${attr}="${i}" ${more} ${off}>${esc(p.name)} (${p.count})</button>`)).join('')}</div>`;
 // The button under the advice. A wild asks which colour was called instead.
 const playIt = (p, name, off = '') => E.isWild(p.card)
   ? `<p>Tap the colour you call:</p><div class="gap">${colours('data-bestcall', p.color, off)}</div>`
+  : p.with >= 0 && game.players.length > 2 ? `<p>Tap who you swap with:</p>${swapWith('data-bestwith', p.with, off)}`
   : `<button class="main" data-do="${name}" ${off}>I played it</button>`;
 function compare(plays) {
   const rows = plays.filter((p, i) => plays.findIndex(q => q.card === p.card) === i);
@@ -273,19 +290,38 @@ function compare(plays) {
     rows.map(p => `<div class="bar"><span>${cap(E.name(p.card))}</span><i style="width:${p.chance * 100}%"></i><span>${Math.round(p.chance * 100)}%</span></div>`).join('')}</section>`;
 }
 
+// What has gone, and what could still turn up. It can't say which unseen cards are in
+// the draw pile and which are in someone's hand, as that would give hands away.
+function piles() {
+  const played = [...game.seen, game.top], gone = [...played, ...seat.hand];
+  const rows = [...'rygbw'].map(k => {
+    const list = sorted(played.filter(c => c[0] === k)), left = (k === 'w' ? 8 : 25) - gone.filter(c => c[0] === k).length;
+    return `<div class="gone"><h3>${k === 'w' ? 'Wild' : cap(E.COLOR_NAMES[k])}<small>${left} unseen</small></h3><div class="row">${[...new Set(list)].map(c => {
+      const n = list.filter(x => x === c).length;
+      return `<span class="card mini ${k}" role="img" aria-label="${n > 1 ? n + ' of ' : ''}${E.name(c)}">${face(c)}${n > 1 ? `<i>${n}</i>` : ''}</span>`;
+    }).join('') || '<span class="quiet">None played</span>'}</div></div>`;
+  }).join('');
+  return `<h2>Draw pile: ${cards(game.deck)}</h2><p class="quiet">Unseen cards are in the draw pile or someone else's hand.</p><h2 class="gap">Discard pile: ${cards(played.length)}</h2>${rows}`;
+}
+
 function drawTable() {
   if (ui.setup) return drawSetup();
   const me = game.players[game.me], mine = game.turn === game.me, short = me.count - seat.hand.length;
   const best = mine && !short ? tableAdvice() : null, off = busy || Date.now() < (ui.hold || 0) ? 'disabled' : '';
   const l = game.last, hitMe = l?.hit === me.name, turnName = esc(game.players[game.turn].name);
+  const takeThem = `<button class="main" data-do="take" ${off}>I took ${cards(game.due)}</button>`;
   let say;
   if (hitMe && !mine) say = `<h2>${l.drew ? `Draw ${l.drew} cards` : 'You miss a turn'}</h2><p>${esc(l.by)} played ${E.name(l.card)}${E.isWild(l.card) ? ' and called ' + E.COLOR_NAMES[l.color] : ''}. ${l.drew ? 'You miss this turn, so do not play a card.' : 'Do not play a card.'} ${turnName} plays ${game.players[game.turn].name === l.by ? 'again' : 'next'}.</p>${short > 0 ? `<p>Then add ${short === l.drew ? `those ${cards(short)}` : cards(short)} to your hand below.</p>` : ''}`;
   else if (short > 0) say = `<h2>${mine ? 'Your turn' : esc(game.players[game.turn].name) + "'s turn"}</h2><p>Add ${cards(short)} to your hand below${mine ? ' to get your advice' : ' while you wait'}.</p>`;
-  else if (short < 0) say = `<h2>Check your hand</h2><p>You should hold ${cards(me.count)}, but ${seat.hand.length} are entered.${mine && game.drew ? ' You only draw one card a turn.' : ''}</p>`;
-  else if (!mine) say = `<h2>${esc(game.players[game.turn].name)}'s turn</h2><p>Your phone updates by itself.</p>`;
+  else if (short < 0) say = `<h2>Check your hand</h2><p>You should hold ${cards(me.count)}, but ${seat.hand.length} are entered.${mine && game.drew && !game.rules.until ? ' You only draw one card a turn.' : ''}</p>`;
+  else if (!mine) say = `<h2>${esc(game.players[game.turn].name)}'s turn</h2><p>${game.due ? `They must stack or take ${cards(game.due)}. ` : ''}Your phone updates by itself.</p>`;
   else if (best === undefined) say = '<h2>Your turn</h2><p>Working out your best card…</p>';
-  else if (best?.move) say = reasons(best) + `<button class="main" data-do="${best.move}" ${off}>${best.move === 'draw' ? 'I drew a card' : 'I passed'}</button>`;
-  else if (best) say = reasons(best) + playIt(best, 'best', off) + (game.drew ? `<button class="gap" data-do="pass" ${off}>Pass instead</button>` : '');
+  else if (best?.move === 'draw') say = reasons(best) + `<button class="main" data-do="draw" ${off}>I drew a card</button>`;
+  else if (best?.move) say = reasons(best) + takeThem;
+  else if (game.due && best) say = reasons(best) + playIt(best, 'best', off) + takeThem.replace('main', 'gap');
+  else if (game.due) say = `<h2>Take ${cards(game.due)}</h2><p>You have nothing to stack, so you miss this turn.</p>` + takeThem;
+  else if (best) say = reasons(best) + playIt(best, 'best', off) + (game.drew && !game.rules.until ? `<button class="gap" data-do="pass" ${off}>Pass instead</button>` : '');
+  else if (game.rules.until && game.deck + game.seen.length) say = `<h2>${game.drew ? 'Draw another card' : 'Draw until one fits'}</h2><p>${game.drew ? 'That one does not fit.' : 'Nothing in your hand can go on this.'} Tap in each card you draw.</p><button class="main gap" data-do="draw" ${off}>I drew a card</button>`;
   else if (game.drew) say = `<h2>Pass</h2><p>The card you drew does not fit.</p><button class="main gap" data-do="pass" ${off}>I passed</button>`;
   else say = `<h2>Draw one card</h2><p>Nothing in your hand can go on this.</p><button class="main gap" data-do="draw" ${off}>I drew a card</button>`;
 
@@ -300,20 +336,21 @@ function drawTable() {
   const top = bar(`<button data-do="menu" aria-expanded="${ui.menu}">Game ${game.code}</button>`) +
     (ui.menu ? `<div class="row gap">${inviteButton()}<button data-do="fix">Fix the table</button><button data-do="end">End round</button><button data-do="leave">Leave game</button></div>` : '') +
     `<ul class="people" aria-label="Cards each player holds, in turn order">${strip}</ul>
-    <div class="table"><div class="pile">${picture(game.top)}<span>Top discard</span>${E.isWild(game.top) ? `<b>${cap(E.COLOR_NAMES[game.color])} called</b>` : ''}</div><div aria-live="polite">${say}</div></div>
-    <div class="row gap"><span>${hitMe && !mine ? '' : lastMove()}</span>${game.canUndo ? `<button data-do="undo" ${off}>Undo</button>` : ''}</div>`;
+    <div class="table"><div class="pile">${picture(game.top)}<span>Top discard</span>${E.isWild(game.top) ? `<b>${cap(E.COLOR_NAMES[game.color])} called</b>` : ''}<span>Draw pile: ${game.deck}</span></div><div aria-live="polite">${say}</div></div>
+    <div class="row gap"><span>${hitMe && !mine ? '' : lastMove()}</span>${game.canUndo ? `<button data-do="undo" ${off}>Undo</button>` : ''}</div><div class="piles">${piles()}</div>`;
 
   const c = ui.sel !== null ? seat.hand[ui.sel] : null;
   const notDrawn = c && game.drawn && c !== game.drawn;
-  const fits = c && mine && !short && !notDrawn && E.canPlay(c, seat.hand, game.top, game.color);
-  const blocked = !c || !mine || short || fits ? '' : notDrawn ? 'After drawing, you can only play the card you drew.' : c === 'wF' ? `You can only play this when you have no ${E.COLOR_NAMES[game.color]} cards.` : 'This does not go on the top discard.';
-  const chosen = !c ? '' : `<div class="note"><h3>${cap(E.name(c))}</h3>${blocked && `<p>${blocked}</p>`}${fits && E.isWild(c) ? `<p>Play it and call a colour:</p>${colours('data-call', '', off)}` : ''}
-    <div class="row gap">${fits && !E.isWild(c) ? `<button class="main" data-call="${c[0]}" ${off}>I played this</button>` : ''}<button data-do="remove">Take it out of my hand</button></div></div>`;
+  const fits = c && mine && !short && !notDrawn && E.legal(c, myState());
+  const blocked = !c || !mine || short || fits ? '' : game.due ? `You can't stack this. Stack a card that is allowed, or take the ${cards(game.due)}.` : notDrawn ? 'After drawing, you can only play the card you drew.' : c === 'wF' ? `You can only play this when you have no ${E.COLOR_NAMES[game.color]} cards.` : 'This does not go on the top discard.';
+  const swaps = c && c[1] === '7' && game.rules.seven && game.players.length > 2 && seat.hand.length > 1;
+  const chosen = !c ? '' : `<div class="note"><h3>${cap(E.name(c))}</h3>${blocked && `<p>${blocked}</p>`}${fits && E.isWild(c) ? `<p>Play it and call a colour:</p>${colours('data-call', '', off)}` : ''}${fits && swaps ? `<p>Play it and swap hands with:</p>${swapWith('data-with', -1, off, `data-call="${c[0]}"`)}` : ''}
+    <div class="row gap">${fits && !E.isWild(c) && !swaps ? `<button class="main" data-call="${c[0]}" ${off}>I played this</button>` : ''}<button data-do="remove">Take it out of my hand</button></div></div>`;
   const wrong = short && seat.hand.length ? `<p class="quiet gap">Is what you entered right? <button data-do="count" ${off}>I really hold ${cards(seat.hand.length)}</button></p>` : '';
   const hand = `<section><h2>Your hand</h2><p class="quiet">${short > 0 ? `${seat.hand.length} of ${me.count} cards entered.` : 'Only you can see this. Tap a card to play it or take it out.'}</p>
     <div class="row" id="hand">${seat.hand.map((x, i) => card(x, (ui.sel ?? (best?.card ? seat.hand.indexOf(best.card) : -1)) === i ? 'best' : '', `data-i="${i}"`)).join('')}</div>${chosen}${wrong}<p id="say" role="status">${message}</p></section>`;
   const add = `<section><h2>${short > 0 ? `Add ${cards(short)}` : 'Add a card'}</h2><div class="gap">${picker()}</div></section>`;
-  return [top, short > 0 ? hand + add : hand + add, game.color];
+  return [top, hand + add + `<section class="piles-phone">${piles()}</section>`, game.color];
 }
 
 // ---------- One phone, no shared game ----------
@@ -376,14 +413,14 @@ function myName() {
   return name;
 }
 function enter(r) {
-  seat = { code: r.game.code, token: r.token, round: r.game.round, hand: [], last: r.game.last?.id || 0 };
+  seat = { code: r.game.code, token: r.token, round: r.game.round, hand: [], last: r.game.last?.id || 0, swaps: r.game.swaps ?? 0 };
   game = null; joining = ''; message = '';
   remember('cardsense-seat', seat);
   history.replaceState(null, '', location.pathname);
 }
-function playCard(c, color) {
+function playCard(c, color, other) {
   const note = noteTurn();
-  tell({ do: 'play', card: c, color }, () => {
+  tell({ do: 'play', card: c, color, with: other }, () => {
     keepTurn(note);
     const hand = seat.hand.slice();
     hand.splice(hand.indexOf(c), 1);
@@ -409,14 +446,15 @@ const GAME = {
     try { await navigator.clipboard.writeText(link); message = 'Link copied. Send it to the other players.'; } catch { message = 'Send this link: ' + link; }
     draw();
   },
-  setup() { ui.setup = { top: null, color: 'r', turn: null }; ui.pick = 'r'; },
+  setup() { ui.setup = { rules: { ...game.rules }, top: null, color: 'r', turn: null }; ui.pick = 'r'; },
   fix() { ui.menu = false; ui.setup = { fix: true, top: game.top, color: game.color, turn: game.turn, dir: game.dir }; },
   cancel() { ui.setup = null; },
   dir() { ui.setup.dir = -ui.setup.dir; },
-  start() { const { top, color, turn } = ui.setup; tell({ do: 'start', top, color, turn }, () => { ui.setup = null; }); },
+  start() { const { top, color, turn, rules } = ui.setup; tell({ do: 'start', top, color, turn, rules }, () => { ui.setup = null; }); },
   savefix() { const { top, color, turn, dir } = ui.setup; tell({ do: 'fix', top, color, turn, dir }, () => { ui.setup = null; }); },
-  best(called) { const p = tableAdvice(); if (p?.card) playCard(p.card, called || p.color); },
+  best(called, other) { const p = tableAdvice(); if (p?.card) playCard(p.card, called || p.color, other ?? p.with); },
   draw() { const note = noteTurn(); tell({ do: 'draw' }, () => keepTurn(note)); },
+  take() { const note = noteTurn(); tell({ do: 'take' }, () => keepTurn(note)); },
   pass() { const note = noteTurn(); tell({ do: 'pass' }, () => keepTurn(note)); },
   undo() { tell({ do: 'undo' }); },
   end() { ui.menu = false; tell({ do: 'end' }); },
@@ -425,18 +463,32 @@ const GAME = {
   remove() { const hand = seat.hand.slice(); hand.splice(ui.sel, 1); ui.sel = null; editHand(hand); },
 };
 
+// Cards I tapped in as drawn that the table hasn't counted yet. Tapping quickly can
+// get ahead of it, so they are counted one at a time.
+let drawn = [];
+function countDraws() {
+  if (busy || !drawn.length) return;
+  const k = drawn[0], due = game.due, note = noteTurn(), v = game.v;
+  tell({ do: due ? 'take' : 'draw' }, () => {
+    if (due) drawn = []; else drawn.shift();
+    keepTurn(note);
+    message = due ? `Counted you as taking ${cards(due)}. Add the rest.` : `Counted ${E.name(k)} as ${game.rules.until ? 'a' : 'the'} card you drew.`;
+  }).then(() => { if (game?.v === v) drawn = []; countDraws(); });
+}
+
 function addCard(k) {
   const hand = solo ? solo.hand : seat.hand;
   if (hand.filter(c => c === k).length >= E.copies(k)) { message = `A deck only has ${E.copies(k)} of ${E.name(k)}.`; return; }
   const next = sorted([...hand, k]);
   if (solo) change({ hand: next }); else {
     // Picking up a card when I hold the right number, on my turn, means I drew it.
-    const drew = game.turn === game.me && !game.drew && hand.length === game.players[game.me].count;
-    const note = drew && noteTurn();
+    // With "draw until you can play", so does the next one, if the last did not fit.
+    const last = drawn.at(-1) || game.drawn || ui.got, more = game.rules.until && last && !E.canPlay(last, hand, game.top, game.color);
+    const drew = game.turn === game.me && (!game.drew && !drawn.length || more) && hand.length === game.players[game.me].count + drawn.length;
     editHand(next);
     ui.sel = null;
     message = '';
-    if (drew) tell({ do: 'draw' }, () => { keepTurn(note); message = `Counted ${E.name(k)} as the card you drew.`; });
+    if (drew) { ui.got = k; drawn.push(k); countDraws(); }
   }
 }
 
@@ -455,7 +507,9 @@ document.addEventListener('click', e => {
   }
   else if (d.color) { if (ui.setup) ui.setup.color = d.color; else change({ color: d.color }); }
   else if (d.bestcall) (solo ? SOLO.sbest : GAME.best)(d.bestcall);
-  else if (d.call) playCard(seat.hand[ui.sel], d.call);
+  else if (d.bestwith) GAME.best('', +d.bestwith);
+  else if (d.call) playCard(seat.hand[ui.sel], d.call, d.with && +d.with);
+  else if (d.rule) ui.setup.rules[d.rule] = !ui.setup.rules[d.rule];
   else if (d.first) ui.setup.turn = +d.first;
   else if (d.n) change({ others: solo.others.map((n, i) => (i === +d.n ? Math.max(1, n + +d.d) : n)) });
   else if (d.i) {
