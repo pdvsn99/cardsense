@@ -2,14 +2,14 @@
 // asks before changing anything. It holds both players' places in one ordinary game,
 // so the rules, the advice, undo and saving all come from the same server code.
 (() => {
-  const E = CardSense, W = CardWatcher, L = CameraLink, $ = (id) => document.getElementById(id), KEY = 'cardsense-table';
+  const E = CardSense, W = CardWatcher, L = CameraLink, Lines = CardLines, $ = (id) => document.getElementById(id), KEY = 'cardsense-table';
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`), cap = (s) => s[0].toUpperCase() + s.slice(1);
   const many = (n) => n + (n === 1 ? ' card' : ' cards'), list = (cs) => cs.map((c) => E.name(c)).join(', ');
   const RULES = { two: 'Stack +2 on +2', four: 'Stack +4 on +4', mix: 'Stack +4 on +2', zero: 'Swap hands on a 0', seven: 'Swap hands on a 7', until: 'Draw until you can play' };
   const order = (c) => 'rygbw'.indexOf(c[0]) * 20 + '0123456789SRDWF'.indexOf(c[1]), sorted = (h) => h.slice().sort((p, q) => order(p) - order(q));
 
   // Kept on this device, so a reload carries on where it left off.
-  let S = { names: ['', ''], cam: '', code: '', tokens: [], layout: { axis: 'x', a: 0.4, b: 0.62 }, flip: false, rules: {}, first: 0, hands: [[], []], guesses: [] };
+  let S = { names: ['', ''], cam: '', code: '', tokens: [], layout: { axis: 'x', a: 0.4, b: 0.62 }, flip: false, rules: {}, first: 0, hands: [[], []], guesses: [], voice: 'jokes' };
   try { const old = JSON.parse(localStorage.getItem(KEY)); if (old?.layout) S = { ...S, ...old }; } catch { /* start fresh */ }
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { /* private browsing */ } };
 
@@ -164,12 +164,12 @@
     if (sound && sound.state !== 'running') sound.resume().catch(() => {});
   };
   // One sentence from the server, ready to play, or null.
-  function clip(seat, again) {
-    const key = [S.names[seat], again].join();
+  function clip(seat, kind, n) {
+    const key = [...S.names, seat, kind, n].join('\n');
     if (!sound || plain) return Promise.resolve(null);
     if (!clips.has(key)) clips.set(key, (async () => {
       try {
-        const res = await fetch('/api/voice', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: S.code, token: S.tokens[0], seat, again }) });
+        const res = await fetch('/api/voice', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: S.code, token: S.tokens[0], seat, kind, n }) });
         if (res.ok) return await sound.decodeAudioData(await res.arrayBuffer());
         plain = true;   // not set up, or refused: don't keep asking until the page is reloaded
       } catch { clips.delete(key); }
@@ -177,27 +177,36 @@
     })());
     return clips.get(key);
   }
-  // Computers often swallow the first word while the sound wakes up, so wait a moment
-  // and put the name last, where it is always heard.
-  async function talk(seat, again) {
+  // Works through each list in turn, so the same joke doesn't come up twice running.
+  const used = {};
+  const pickLine = (kind) => {
+    if (S.voice === 'plain') return 0;
+    // An ordinary turn is mostly plain, or the jokes would wear thin.
+    if (kind === 'turn' && Math.random() < 0.6) return 0;
+    const jokes = Lines.LINES[kind].length - 1; used[kind] = ((used[kind] ?? Math.floor(Math.random() * jokes)) + 1) % jokes;
+    return used[kind] + 1;
+  };
+  async function talk(seat, kind, n = 0) {
     shush();
-    const mine = latest, made = await Promise.race([clip(seat, again), L.wait(4000)]);
+    const mine = latest, made = await Promise.race([clip(seat, kind, n), L.wait(4000)]);
     if (mine !== latest) return;
+    // The pause is for computers whose sound takes a moment to wake up.
     if (made && sound.state === 'running') {
       source = sound.createBufferSource(); source.buffer = made; source.connect(sound.destination); source.start(sound.currentTime + 0.25);
     } else if (window.speechSynthesis) {
-      speech = new SpeechSynthesisUtterance(again ? `Go again, ${S.names[seat]}.` : `It's your turn, ${S.names[seat]}.`); speech.lang = navigator.language || 'en-GB';
+      speech = new SpeechSynthesisUtterance(Lines.line(kind, n, S.names[seat], S.names[1 - seat])); speech.lang = navigator.language || 'en-GB';
       soon = setTimeout(() => window.speechSynthesis.speak(speech), 250);
     }
-    // Get the other sentences ready, so they play at once.
-    for (const s of [0, 1]) for (const a of [false, true]) await clip(s, a);
   }
   function sayTurn() {
-    if (!playing() || busy) return;
-    const l = game.last, again = l?.type === 'play' && l.seat === game.turn, key = [game.id, game.turn, again && l.id].join();
+    if (busy || !game || !(playing() || game.winner)) return;
+    const over = !playing(), l = game.last, again = l?.type === 'play' && l.seat === game.turn, key = over ? 'over' + game.id : [game.id, game.turn, again && l.id].join();
     if (key === told) return;
-    told = key;
-    if (!S.quiet) talk(game.turn, again);
+    const first = !told; told = key;
+    // Don't announce an old win again after a reload.
+    if (S.voice === 'off' || (over && first)) return;
+    const kind = S.voice === 'plain' && !over ? (again ? 'again' : 'turn') : Lines.mood(game);
+    talk(over ? S.names.indexOf(game.winner) : game.turn, kind, pickLine(kind));
   }
 
   // ---- Drawing the screen ----
@@ -250,10 +259,10 @@
     $('lines').hidden = on;
     const text = lost && last ? 'Lost the camera. Check the phone is awake with the camera page open. You can still tap cards to play.' : linkSays;
     if ($('link').textContent !== text) $('link').textContent = text;
-    if (!on) return drawSetup();
     sayTurn();
+    if (!on) return drawSetup();
     $('top').className = game.color; $('top').style.setProperty('--play', `var(--${game.color})`);
-    put('top', `<span class="big">${name(game.turn)}'s turn</span><span>${cap(E.COLOR_NAMES[game.color])} in play. Top card: <b>${E.name(game.top)}</b></span><span class="row" style="margin:0">${game.canUndo ? '<button data-do="undo">Undo</button>' : ''}<button data-do="voice" aria-pressed="${!S.quiet}">Voice: ${S.quiet ? 'off' : 'on'}</button><button data-do="menu">Fix something</button></span>`);
+    put('top', `<span class="big">${name(game.turn)}'s turn</span><span>${cap(E.COLOR_NAMES[game.color])} in play. Top card: <b>${E.name(game.top)}</b></span><span class="row" style="margin:0">${game.canUndo ? '<button data-do="undo">Undo</button>' : ''}<button data-do="voice" >Voice: ${S.voice}</button><button data-do="menu">Fix something</button></span>`);
     const swapped = game.last?.swap ? `<div class="note"><p>The hands swapped. Leave the cards where they are and change places: each player now plays from the other side.</p></div>` : '';
     put('say', (ask && !busy ? question() : busy ? '' : remark()) + swapped + move());
     put('hands', inOrder().map((s) => handBox(s, S.hands[s], true)).join(''));
@@ -348,7 +357,7 @@
     again: () => change(async () => {}), menu: fixMenu, close, start, turn: () => fix({ turn: hint?.seat ?? 1 - game.turn }),
     top: () => popup('What is the first discard?', '', (c) => { close(); setup.top = c; setup.color = null; draw(); }),
     axis: () => { S.layout.axis = S.layout.axis === 'x' ? 'y' : 'x'; save(); draw(); }, flip: () => { S.flip = !S.flip; save(); draw(); },
-    voice: () => { S.quiet = !S.quiet; save(); if (S.quiet) shush(); else talk(game.turn, false); draw(); },
+    voice: () => { S.voice = { jokes: 'plain', plain: 'off', off: 'jokes' }[S.voice] || 'jokes'; save(); if (S.voice === 'off') shush(); else { const kind = S.voice === 'plain' ? 'turn' : Lines.mood(game); talk(game.turn, kind, pickLine(kind)); } draw(); },
     leave: () => { watching?.stop(); watching = null; $('board').hidden = true; $('connect').hidden = false; },
   };
   document.addEventListener('click', (e) => {

@@ -2,12 +2,11 @@
 // Only a player in a game can ask, and only for these sentences, so nobody else can
 // spend the credit. The key stays on the server.
 import { createHash } from 'node:crypto';
+import lines from '../../public/lines.js';
 
 const VOICE = '6WwXjDDEMyNmFG95zycZ';   // Eldrin, a British voice from the ElevenLabs library
-const MOST = 100;                       // new sentences a day, in case something goes wrong
+const MOST = 150;                       // new sentences a day, in case something goes wrong
 const no = (status, error) => ({ status, error });
-
-export const sentence = (name, again) => (again ? `Go again, ${name}.` : `It's your turn, ${name}.`);
 
 async function make(text, { key, voice }) {
   const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voice)}?output_format=mp3_44100_128`, {
@@ -25,7 +24,9 @@ export async function speak(games, clips, msg, env = process.env, say = make) {
   if (!/^[A-Z]{4}$/.test(code)) return no(400, 'A game code is four letters.');
   const table = (await games.getWithMetadata(code, { type: 'json' }))?.data, who = table?.players[msg.seat];
   if (!who || typeof msg.token !== 'string' || !table.players.some(p => p.token === msg.token)) return no(403, 'You are not in this game.');
-  const text = sentence(who.name, msg.again === true), id = 'clip-' + createHash('sha256').update(voice + '\n' + text).digest('hex');
+  const text = lines.line(msg.kind, msg.n, who.name, table.players[1 - msg.seat]?.name ?? 'Nobody');
+  if (!text) return no(400, 'That is not one of the lines.');
+  const id = 'clip-' + createHash('sha256').update(voice + '\n' + text).digest('hex');
   const kept = (await clips.getWithMetadata(id, { type: 'json' }))?.data;
   if (kept) return { status: 200, audio: Buffer.from(kept.mp3, 'base64') };
   const day = 'made-' + new Date().toISOString().slice(0, 10), made = (await clips.getWithMetadata(day, { type: 'json' }))?.data?.n ?? 0;
