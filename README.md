@@ -62,4 +62,4 @@ Phones reload themselves when the site changes, at a quiet moment. After changin
 
 `camera.html` is a test page. Open it on the phone above the table and start the camera, then open it on another screen and type the code. The phone reads the cards itself with `public/reader.js` (colour areas, tilted ovals, and comparing symbols with `public/symbols.js`; no AI service). The picture goes straight from the phone to the watching screen. The server only keeps the card names and places, and passes on the two devices' connection details (`netlify/lib/camera.mjs`).
 
-Not done yet: an example of a 3, testing on a real table, and joining this to the game. The plan is a phone looking down at both hands (face up) and the discard pile, and a tablet both players share, showing whose turn it is and the best move.
+Not done yet: testing on a real table, and joining this to the game. The plan is a phone looking down at both hands (face up) and the discard pile, and a tablet both players share, showing whose turn it is and the best move.

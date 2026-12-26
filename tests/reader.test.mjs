@@ -41,10 +41,11 @@ test('reader says it does not know, rather than guess, when a symbol is new', ()
 });
 
 test('the learned symbols can be told apart', () => {
-  const require = createRequire(import.meta.url), { alike } = require('../public/reader.js'), known = require('../public/symbols.js');
+  const require = createRequire(import.meta.url), { alike, ENOUGH } = require('../public/reader.js'), known = require('../public/symbols.js');
   for (const [i, [name, grid]] of known.entries()) {
-    const rank = known.filter((_, j) => j !== i).map(([other, t]) => [other, Math.max(alike(grid, t, false), alike(grid, t, true))]).sort((a, b) => b[1] - a[1]);
-    if (known.filter(([other]) => other === name).length > 1) assert.equal(rank[0][0], name);
-    else assert.ok(rank[0][1] < 0.8, `${name} looks like ${rank[0][0]}`);
+    const best = (list) => Math.max(...list.map(([, t]) => Math.max(alike(grid, t, false), alike(grid, t, true))));
+    const others = known.filter(([other]) => other !== name), twins = known.filter(([other], j) => other === name && j !== i);
+    assert.ok(best(others) < ENOUGH, `${name} could pass for another symbol`);
+    if (twins.length) assert.ok(best(twins) > ENOUGH, `two photos of ${name} do not match`);
   }
 });

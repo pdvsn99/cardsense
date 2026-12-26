@@ -9,6 +9,7 @@
 // Wild cards have black corners instead: two matching black shapes make a card.
 (function (root) {
   const N = 32; // symbols are compared on an N x N grid laid over the oval
+  const ENOUGH = 0.83; // how alike a symbol must be to be named. A 3 and an 8 are 0.82 alike.
   const COLORS = ['', 'r', 'y', 'g', 'b', 'k', 'w'];
 
   function classify(r, g, b) {
@@ -153,13 +154,13 @@
       for (const [name, t] of known) best[name] = Math.max(best[name] ?? -1, alike(g, t, false), alike(g, t, true));
       const rank = Object.entries(best).sort((p, q) => q[1] - p[1]);
       const [name, score] = rank[0] || [null, 0], sure = score - (rank[1] ? rank[1][1] : 0);
-      const ok = score > 0.8 && sure > 0.04;
+      const ok = score > ENOUGH && sure > 0.04;
       cards.push({ card: ok ? COLORS[o.c] + name : null, color: COLORS[o.c], guess: name, x: o.x, y: o.y, size: o.a * 2.1, score, sure, oval: o, grid: g });
     }
     // Drop ovals found inside a bigger card, such as the holes in an 8.
     return cards.filter((c) => !cards.some((d) => d !== c && d.size > c.size * 1.5 && Math.hypot(c.x - d.x, c.y - d.y) < d.size / 2));
   }
 
-  const api = { read, classify, symbol, alike, N };
+  const api = { read, classify, symbol, alike, N, ENOUGH };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.CardReader = api;
 })(typeof self !== 'undefined' ? self : this);
