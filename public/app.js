@@ -124,10 +124,33 @@ async function sendRounds() {
 }
 // What I held and was told, noted just before I tap a move.
 function noteTurn() {
-  const p = advice(myState())[0];
-  return { v: game.v, hand: seat.hand.slice(), advice: p ? { card: p.card, color: p.color, chance: p.chance } : null };
+  const p = tableAdvice();
+  return { v: game.v, hand: seat.hand.slice(), advice: p?.chance !== undefined ? { card: p.card, color: p.color, chance: p.chance } : null };
 }
 const keepTurn = note => saveSeat({ turns: [...(seat.turns || []), note] });
+
+// ---------- Advice from the server ----------
+// The server knows everyone's cards and only sends back what to play.
+let told = { key: '' };
+const handKey = () => [game.id, game.v, ...seat.hand].join();
+async function sendHand() {
+  if (!seat || !game || game.status !== 'playing' || game.players[game.me].count !== seat.hand.length) return;
+  const key = handKey();
+  if (told.key === key) return;
+  told = { key, waiting: true };
+  let r = null;
+  try { r = await send({ do: 'hand', code: seat.code, token: seat.token, v: game.v, hand: seat.hand }); } catch {}
+  if (told.key !== key) return;
+  if (r?.status === 409) { told = { key: '' }; if (r.game) receive(r.game); draw(); return; }
+  // If the server can't be reached, the phone works it out from what it can see.
+  told = r?.ok ? { key, play: r.advice } : { key, alone: true };
+  draw();
+}
+// The play to suggest, null to draw, or undefined while waiting.
+function tableAdvice() {
+  if (told.key !== handKey() || told.waiting) return undefined;
+  return told.alone ? advice(myState())[0] ?? null : told.play;
+}
 
 // ---------- Screens ----------
 function draw() {
@@ -145,6 +168,7 @@ function draw() {
   $('main').innerHTML = main;
   for (const [id, value] of typed) if ($(id)) $(id).value = value;
   if (focus) document.querySelector(focus)?.focus({ preventScroll: true });
+  if (!busy) sendHand();
 }
 
 const bar = (buttons = '') => `<div class="row between"><h1>CardSense</h1><span class="row">${buttons}</span></div>`;
@@ -162,7 +186,7 @@ function drawHome() {
       <div><h2>Only one phone?</h2><p class="quiet">Get advice for your own hand and enter everything yourself.</p><button class="gap" data-do="solo">Use one phone</button></div></section>`];
 }
 
-const SAVED = '<p class="quiet gap">When a round ends, it is saved with player names and everyone\'s cards, to improve the advice. Nobody can see your cards while you play.</p>';
+const SAVED = '<p class="quiet gap">The app uses everyone\'s cards to work out its advice, but never shows yours to anyone else. When a round ends, it is saved with player names and everyone\'s cards.</p>';
 const inviteButton = () => '<button data-do="copy">Copy invite link</button>';
 const names = () => game.players.map((p, i) => esc(p.name) + (i === game.me ? ' (you)' : ''));
 
@@ -191,7 +215,7 @@ function drawSetup() {
 }
 
 const inOrder = () => { const n = game.players.length; return Array.from({ length: n - 1 }, (_, k) => game.players[(((game.me + game.dir * (k + 1)) % n) + n) % n]); };
-const myState = () => ({ hand: seat.hand, top: game.top, color: game.color, others: inOrder().map(p => p.count) });
+const myState = () => ({ hand: seat.hand, top: game.top, color: game.color, others: inOrder().map(p => p.count), seen: game.seen, lack: inOrder().map(p => p.lack || {}) });
 
 function lastMove() {
   const l = game.last;
@@ -225,11 +249,12 @@ function compare(plays) {
 function drawTable() {
   if (ui.setup) return drawSetup();
   const me = game.players[game.me], mine = game.turn === game.me, short = me.count - seat.hand.length;
-  const plays = mine && !short ? advice(myState()) : [], best = plays[0], off = busy ? 'disabled' : '';
+  const best = mine && !short ? tableAdvice() : null, off = busy ? 'disabled' : '';
   let say;
   if (short > 0) say = `<h2>${mine ? 'Your turn' : esc(game.players[game.turn].name) + "'s turn"}</h2><p>Add ${cards(short)} to your hand below${mine ? ' to get your advice' : ' while you wait'}.</p>`;
   else if (short < 0) say = `<h2>Check your hand</h2><p>You should hold ${cards(me.count)}, but ${seat.hand.length} are entered.</p>`;
   else if (!mine) say = `<h2>${esc(game.players[game.turn].name)}'s turn</h2><p>Your phone updates by itself.</p>`;
+  else if (best === undefined) say = '<h2>Your turn</h2><p>Working out your best card…</p>';
   else if (best) say = reasons(best) + playIt(best, 'best', off) + (game.drew ? `<button class="gap" data-do="pass" ${off}>Pass instead</button>` : '');
   else if (game.drew) say = `<h2>Pass</h2><p>The card you drew does not fit either.</p><button class="main gap" data-do="pass" ${off}>I passed</button>`;
   else say = `<h2>Draw one card</h2><p>Nothing in your hand can go on this.</p><button class="main gap" data-do="draw" ${off}>I drew a card</button>`;
@@ -249,10 +274,10 @@ function drawTable() {
   const chosen = !c ? '' : `<div class="note"><h3>${cap(E.name(c))}</h3>${blocked && `<p>${blocked}</p>`}${fits && E.isWild(c) ? `<p>Play it and call a colour:</p>${colours('data-call', '', off)}` : ''}
     <div class="row gap">${fits && !E.isWild(c) ? `<button class="main" data-call="${c[0]}" ${off}>I played this</button>` : ''}<button data-do="remove">Take it out of my hand</button></div></div>`;
   const wrong = short && seat.hand.length ? `<p class="quiet gap">Is what you entered right? <button data-do="count" ${off}>I really hold ${cards(seat.hand.length)}</button></p>` : '';
-  const hand = `<section><h2>Your hand</h2><p class="quiet">${short > 0 ? `${seat.hand.length} of ${me.count} cards entered.` : 'Only you can see this while you play. Tap a card to play it or take it out.'}</p>
+  const hand = `<section><h2>Your hand</h2><p class="quiet">${short > 0 ? `${seat.hand.length} of ${me.count} cards entered.` : 'Only you can see this. Tap a card to play it or take it out.'}</p>
     <div class="row" id="hand">${seat.hand.map((x, i) => card(x, (ui.sel ?? (best ? seat.hand.indexOf(best.card) : -1)) === i ? 'best' : '', `data-i="${i}"`)).join('')}</div>${chosen}${wrong}<p id="say" role="status">${message}</p></section>`;
   const add = `<section><h2>${short > 0 ? `Add ${cards(short)}` : 'Add a card'}</h2><div class="gap">${picker()}</div></section>`;
-  return [top, short > 0 ? hand + add : hand + compare(plays) + add, game.color];
+  return [top, short > 0 ? hand + add : hand + add, game.color];
 }
 
 // ---------- One phone, no shared game ----------
@@ -350,7 +375,7 @@ const GAME = {
   dir() { ui.setup.dir = -ui.setup.dir; },
   start() { const { top, color, turn } = ui.setup; tell({ do: 'start', top, color, turn }, () => { ui.setup = null; }); },
   savefix() { const { top, color, turn, dir } = ui.setup; tell({ do: 'fix', top, color, turn, dir }, () => { ui.setup = null; }); },
-  best(called) { const p = advice(myState())[0]; playCard(p.card, called || p.color); },
+  best(called) { const p = tableAdvice(); if (p) playCard(p.card, called || p.color); },
   draw() { const note = noteTurn(); tell({ do: 'draw' }, () => keepTurn(note)); },
   pass() { const note = noteTurn(); tell({ do: 'pass' }, () => keepTurn(note)); },
   undo() { tell({ do: 'undo' }); },

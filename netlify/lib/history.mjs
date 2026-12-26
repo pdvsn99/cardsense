@@ -13,12 +13,15 @@ export function finishedRound(t, token, msg) {
   const seat = token && rec ? rec.tokens.indexOf(token) : -1;
   if (seat < 0) return null;
   const sent = new Map((Array.isArray(msg.turns) ? msg.turns : []).slice(0, 1000).map(x => [x?.v, x]));
-  const { tokens, moves, ...round } = rec;
+  const { tokens, moves, advice = {}, ...round } = rec;
   return { ...round, turns: moves.map(({ hit, drew, ...m }) => {
+    const told = advice[m.v];
+    if (told) m = { ...m, advice_card: told.card, advice_color: told.color, advice_chance: told.chance };
     const mine = m.seat === seat ? sent.get(m.v) : null;
     const good = mine && Array.isArray(mine.hand) && mine.hand.length === m.counts[seat] && mine.hand.every(c => CARDS.has(c));
     if (!good) return m;
-    const a = mine.advice, ok = a && CARDS.has(a.card) && engine.COLORS.includes(a.color) && a.chance >= 0 && a.chance <= 1;
+    // Advice the phone worked out itself, because it could not reach the server.
+    const a = mine.advice, ok = !told && a && CARDS.has(a.card) && engine.COLORS.includes(a.color) && a.chance >= 0 && a.chance <= 1;
     return { ...m, hand: mine.hand, ...(ok && { advice_card: a.card, advice_color: a.color, advice_chance: a.chance }) };
   }) };
 }

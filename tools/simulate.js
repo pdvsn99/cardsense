@@ -25,34 +25,37 @@ const casual = (s, rnd) => {
   return { card, color: E.isWild(card) ? bestColor(s.hand) : card[0] };
 };
 
-function playRound(players, rnd) {
+// remember: keep track of played cards and draws, which only the full advice uses.
+function playRound(players, rnd, remember = false) {
   const deck = E.shuffle(E.fullDeck(), rnd);
   const hands = players.map(() => deck.splice(0, 7));
   // Simplification: always start on a number card.
   const discard = deck.splice(deck.findIndex(c => /\d/.test(c[1])), 1);
-  return E.finish({ hands, deck, discard, color: discard[0][0], dir: 1, turn: Math.floor(rnd() * players.length) }, players, rnd);
+  return E.finish({ hands, deck, discard, lack: remember ? players.map(() => ({})) : null, color: discard[0][0], dir: 1, turn: Math.floor(rnd() * players.length) }, players, rnd);
 }
 
 // Share of rounds won by one `hero` against `n - 1` rivals.
-function winRate(hero, rival, n, rounds, seed) {
+function winRate(hero, rival, n, rounds, seed, remember) {
   let wins = 0;
   const rnd = E.random(seed);
   for (let i = 0; i < rounds; i++)
-    if (playRound([hero, ...Array(n - 1).fill(rival)], rnd) === 0) wins++;
+    if (playRound([hero, ...Array(n - 1).fill(rival)], rnd, remember) === 0) wins++;
   return wins / rounds;
 }
 
-function tune() {
-  let best = { ...E.WEIGHTS };
-  const score = (w, seed) => (winRate(rules(w), casual, 2, 6000, seed) * 2 + winRate(rules(w), casual, 4, 6000, seed) * 4) / 2;
-  for (let pass = 1; pass <= 3; pass++) {
+// n: how many players to find the best numbers for.
+function tune(n) {
+  const start = n === 2 ? E.DUEL : E.WEIGHTS;
+  let best = { ...start };
+  // Try them on a casual player and on the current rules, so as not to suit only one.
+  const score = (w, seed, r = 10000) => (winRate(rules(w), casual, n, r, seed) + winRate(rules(w), rules(start), n, r, seed)) * n / 2;
+  for (let pass = 1; pass <= 2; pass++) {
     for (const k of Object.keys(best)) {
       const tries = [0, 0.5, 1, 2].map(m => ({ ...best, [k]: +(best[k] * m).toFixed(3) }));
       best = tries.map(w => [score(w, pass), w]).sort((a, b) => b[0] - a[0])[0][1];
     }
-    console.log('pass', pass, JSON.stringify(best));
   }
-  console.log('Fresh rounds, old weights:', score(E.WEIGHTS, 999).toFixed(3), 'new:', score(best, 999).toFixed(3), '(1 = no better than chance)');
+  console.log(n, 'players', JSON.stringify(best), 'Fresh rounds, old weights:', score(start, 999, 100000).toFixed(3), 'new:', score(best, 999, 100000).toFixed(3), '(1 = no better than chance)');
 }
 
 const PLAYERS = { rules: rules(), advised, anyCard, casual };
@@ -71,9 +74,9 @@ async function compare(sizes, rivals, depth = 200, rounds = 6000) {
 
 if (!isMainThread) {
   const d = workerData;
-  parentPort.postMessage(winRate(PLAYERS[d.hero], PLAYERS[d.rival], d.n, d.rounds, d.seed));
+  parentPort.postMessage(winRate(PLAYERS[d.hero], PLAYERS[d.rival], d.n, d.rounds, d.seed, true));
 } else if (require.main === module) {
-  if (process.argv.includes('--tune')) tune();
+  if (process.argv.includes('--tune')) tune(+process.argv[3] || 4);
   else {
     const [size, rival] = process.argv.slice(2);
     compare(size ? [+size] : [2, 4], rival ? [rival] : ['anyCard', 'casual']);
