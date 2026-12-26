@@ -14,7 +14,7 @@ function picture(cards, light = 1) {
       if (d < 1.25) c = d < 1 ? k.color : [235, 235, 235];
       if (d < 1 && k.shape(u, v)) c = [235, 235, 235];
     }
-    data.set(c.map((q) => q * light), (y * width + x) * 3);
+    data.set(c.map((q, i) => q * (light[i] ?? light)), (y * width + x) * 3);
   }
   return { width, height, data };
 }
@@ -26,7 +26,8 @@ const known = [['7', learn(L)], ['1', learn(bar)]];
 
 test('reader finds each card, its colour and its symbol, at any turn', () => {
   const cards = [[100, 0.2, RED, L, 'r7'], [230, 2.1, GREEN, bar, 'g1'], [360, 4, BLUE, L, 'b7'], [490, 5.5, YELLOW, bar, 'y1']];
-  for (const light of [1, 0.5]) {
+  // Plain, dim, and the warm light of a lamp, where white paper looks orange.
+  for (const light of [1, 0.5, [1, 0.85, 0.55], [0.6, 0.5, 0.3]]) {
     const got = read(picture(cards.map(([x, turn, color, shape]) => ({ x, y: 150, turn, color, shape })), light), known);
     assert.deepEqual(got.sort((a, b) => a.x - b.x).map((c) => c.card), cards.map((c) => c[4]), `light ${light}`);
   }

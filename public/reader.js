@@ -1,7 +1,7 @@
 // Finds and names cards in a picture taken from above. No network, no libraries.
 //
 // How it works: every coloured card has a big tilted oval of solid colour.
-// 1. Give each pixel a class: red, yellow, green, blue, black, white or other.
+// 1. Give each pixel a class: red, yellow or green, blue, black, white or other.
 // 2. Join touching pixels of one colour, and keep the shapes that are ovals.
 //    The oval gives the card's place, size, tilt and colour.
 // 3. Look at the white symbol inside the oval and compare it, both ways up,
@@ -10,7 +10,7 @@
 (function (root) {
   const N = 32; // symbols are compared on an N x N grid laid over the oval
   const ENOUGH = 0.83; // how alike a symbol must be to be named. A 3 and an 8 are 0.82 alike.
-  const COLORS = ['', 'r', 'y', 'g', 'b', 'k', 'w'];
+  const COLORS = ['', 'r', 'y', 'g', 'b'];
 
   function classify(r, g, b) {
     const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
@@ -18,11 +18,9 @@
     if (d > 0.42 * max && max > 70) {
       let h = max === r ? ((g - b) / d) * 60 : max === g ? 120 + ((b - r) / d) * 60 : 240 + ((r - g) / d) * 60;
       if (h < 0) h += 360;
-      if (h < 25 || h > 335) return 1;
-      if (h >= 36 && h < 62) return 2;
-      if (h >= 65 && h < 165) return 3;
-      if (h >= 190 && h < 260) return 4;
-      return 0;
+      // Yellow and green count as one for now. Room light can shift one to the other,
+      // so tint() tells them apart once the card's own white is known.
+      return h < 22 || h > 335 ? 1 : h < 170 ? 2 : h >= 180 && h < 270 ? 4 : 0;
     }
     return max > 110 && d < 0.3 * max ? 6 : 0;
   }
@@ -79,6 +77,31 @@
     return { c, n, solid: px.length / n, x: mx + x0 - 1, y: my + y0 - 1, a, b, angle, miss: miss / n };
   }
 
+  // The card's colour, compared with the white ring round its own oval, so warm or
+  // dim light doesn't matter. Returns 1 to 4: red, yellow, green, blue.
+  function tint(img, o) {
+    const { width: w, height: h, data } = img, k = data.length / (w * h), cos = Math.cos(o.angle), sin = Math.sin(o.angle), ink = [], white = [];
+    const at = (t, d) => {
+      const u = Math.cos(t) * o.a * d, v = Math.sin(t) * o.b * d, x = Math.round(o.x + u * cos - v * sin), y = Math.round(o.y + u * sin + v * cos);
+      const p = (Math.max(0, Math.min(h - 1, y)) * w + Math.max(0, Math.min(w - 1, x))) * k;
+      return [data[p], data[p + 1], data[p + 2]];
+    };
+    for (let i = 0; i < 48; i++) {
+      const t = i / 48 * 2 * Math.PI;
+      ink.push(at(t, 0.88));
+      let best = [0, 0, 0];
+      for (let d = 1; d < 1.2; d += 0.02) { const q = at(t, d); if (Math.min(...q) > Math.min(...best)) best = q; }
+      white.push(best);
+    }
+    const middle = (list, c) => list.map((q) => q[c]).sort((p, q) => p - q)[list.length >> 1];
+    const [r, g, b] = [0, 1, 2].map((c) => middle(ink, c) / Math.max(1, middle(white, c)));
+    const max = Math.max(r, g, b), d = max - Math.min(r, g, b) || 1;
+    let hue = max === r ? ((g - b) / d) * 60 : max === g ? 120 + ((b - r) / d) * 60 : 240 + ((r - g) / d) * 60;
+    if (hue < 0) hue += 360;
+    o.hue = hue;
+    return hue < 28 || hue > 320 ? 1 : hue < 62 ? 2 : hue < 165 ? 3 : 4;
+  }
+
   // The white symbol inside an oval, as N x N numbers from 0 to 1.
   function symbol(img, o) {
     const { width: w, height: h, data } = img, k = data.length / (w * h);
@@ -117,16 +140,36 @@
   // there but its symbol can't be named. `known` is a list of [symbol, grid].
   function read(img, known, opts = {}) {
     const { width: w, height: h, data } = img, k = data.length / (w * h), cls = new Uint8Array(w * h);
-    // How bright is this picture? Judge dark and light against that, so a dim room still works.
-    const bright = new Uint32Array(256);
-    let left = 0;
-    for (let i = 0; i < w * h; i += 7) { bright[Math.max(data[i * k], data[i * k + 1], data[i * k + 2])]++; left++; }
-    let level = 255;
-    for (left *= 0.03; level > 60 && left > 0; level--) left -= bright[level];
-    const gain = 215 / level;
+    // What does white look like in this picture? Take its palest spots, such as the card
+    // borders, and scale red, green and blue so those come out white.
+    const spots = [];
+    for (let i = 0; i < w * h; i += 13) spots.push(i * k);
+    const least = (p) => Math.min(data[p], data[p + 1], data[p + 2]), tally = new Uint32Array(256);
+    for (const p of spots) tally[least(p)]++;
+    let cut = 255;
+    for (let left = spots.length * 0.05; cut > 20 && (left -= tally[cut]) > 0;) cut--;
+    const palest = spots.filter((p) => least(p) >= cut);
+    const gain = [0, 1, 2].map((c) => 225 / Math.max(40, palest.reduce((t, p) => t + data[p + c], 0) / (palest.length || 1)));
     // Average each pixel with its neighbours, which hides the speckle cameras add in low light.
-    const mix = (i, c) => (data[i * k + c] * 2 + data[(i - 1) * k + c] + data[(i + 1) * k + c] + data[(i - w) * k + c] + data[(i + w) * k + c]) / 6 * gain;
-    for (let i = w; i < w * (h - 1); i++) cls[i] = classify(mix(i, 0), mix(i, 1), mix(i, 2));
+    const mix = (i, c) => Math.min(255, (data[i * k + c] * 2 + data[(i - 1) * k + c] + data[(i + 1) * k + c] + data[(i - w) * k + c] + data[(i + w) * k + c]) / 6 * gain[c]);
+    // In warm or dim light the thin white ring round an oval looks yellow too, and the
+    // oval would melt into the rest of the card. So also look for lines that are paler
+    // than what is right beside them. "Pale" is the weakest of red, green and blue.
+    const pale = new Uint8Array(w * h), sums = new Float64Array((w + 1) * (h + 1));
+    for (let y = 0; y < h; y++) for (let x = 0, row = 0; x < w; x++) {
+      const i = y * w + x, p = i * k;
+      row += pale[i] = Math.min(255, data[p] * gain[0], data[p + 1] * gain[1], data[p + 2] * gain[2]);
+      sums[(y + 1) * (w + 1) + x + 1] = sums[y * (w + 1) + x + 1] + row;
+    }
+    const near = opts.near || 6;
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x, r = mix(i, 0), g = mix(i, 1), b = mix(i, 2), c = classify(r, g, b);
+      cls[i] = c;
+      if (c < 1 || c > 4) continue;
+      const x0 = Math.max(0, x - near), x1 = Math.min(w, x + near + 1), y0 = Math.max(0, y - near), y1 = Math.min(h, y + near + 1);
+      const mean = (sums[y1 * (w + 1) + x1] - sums[y0 * (w + 1) + x1] - sums[y1 * (w + 1) + x0] + sums[y0 * (w + 1) + x0]) / ((x1 - x0) * (y1 - y0));
+      if (pale[i] - mean > (opts.ring || 0.06) * Math.max(r, g, b)) cls[i] = 0;
+    }
     const all = shapes(cls, w, h, opts.smallest || 150), cards = [];
 
     const dark = all.filter((s) => s.c === 5 && s.solid > 0.5);
@@ -140,8 +183,8 @@
       for (let dy = -0.3; dy <= 0.3; dy += 0.02) for (let dx = -0.3; dx <= 0.3; dx += 0.02) {
         const c = cls[Math.round(y + dy * far) * w + Math.round(x + dx * far)]; seen[c] = (seen[c] || 0) + 1;
       }
-      const hues = [1, 2, 3, 4].filter((c) => (seen[c] || 0) > 15).length;
-      if (hues < 3) continue;
+      const hues = [1, 2, 4].filter((c) => (seen[c] || 0) > 5).length;
+      if (hues < 2) continue;
       // The plain wild has a thick black band behind its name. The +4's middle is mostly white and colour.
       const black = (seen[5] || 0) / 961, white = (seen[6] || 0) / 961;
       cards.push({ card: black > white ? 'wW' : 'wF', x, y, size: far * 1.45, score: 1, sure: 1, ratio, white, black });
@@ -150,12 +193,13 @@
     for (const o of all) {
       if (o.c > 4 || o.miss > 0.09 || o.a / o.b < 1.5 || o.a / o.b > 2.7) continue;
       if (cards.some((c) => Math.hypot(c.x - o.x, c.y - o.y) < c.size * 0.45)) continue;
-      const g = symbol(img, o), best = {};
+      const g = symbol(img, o), color = COLORS[tint(img, o)], best = {};
       for (const [name, t] of known) best[name] = Math.max(best[name] ?? -1, alike(g, t, false), alike(g, t, true));
       const rank = Object.entries(best).sort((p, q) => q[1] - p[1]);
       const [name, score] = rank[0] || [null, 0], sure = score - (rank[1] ? rank[1][1] : 0);
+      if (rank.length && score < 0.4) continue; // an oval, but nothing like a card
       const ok = score > ENOUGH && sure > 0.04;
-      cards.push({ card: ok ? COLORS[o.c] + name : null, color: COLORS[o.c], guess: name, x: o.x, y: o.y, size: o.a * 2.1, score, sure, oval: o, grid: g });
+      cards.push({ card: ok ? color + name : null, color, guess: name, x: o.x, y: o.y, size: o.a * 2.1, score, sure, oval: o, grid: g });
     }
     // Drop ovals found inside a bigger card, such as the holes in an 8.
     return cards.filter((c) => !cards.some((d) => d !== c && d.size > c.size * 1.5 && Math.hypot(c.x - d.x, c.y - d.y) < d.size / 2));

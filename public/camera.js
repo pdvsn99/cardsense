@@ -1,43 +1,19 @@
 // The camera test page. One device films the table and reads the cards.
 // Another can watch: it gets the card list, and the picture straight from the phone.
 (() => {
-  const $ = (id) => document.getElementById(id), video = $('video'), marks = $('marks'), pen = marks.getContext('2d');
-  const COLOR = { r: 'Red', y: 'Yellow', g: 'Green', b: 'Blue', w: 'Wild' }, FILL = { r: '#c9202b', y: '#ffd21f', g: '#177a3b', b: '#1559b7', w: '#171717' };
-  const SIGN = { S: 'skip', R: 'reverse', D: '+2' }, SMALL = 87, TINY = 70;
-  const name = (c) => (c.card === 'wW' ? 'Wild' : c.card === 'wF' ? 'Wild +4' : COLOR[c.color] + ' ' + (c.card ? SIGN[c.card[1]] || c.card[1] : '?'));
-  const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
-  let seen = null, code = '', token = '', filming = false, pc = null, pipe = null, heard = 0;
+  const $ = (id) => document.getElementById(id), video = $('video'), marks = $('marks');
+  const { COLOR, SIGN, wait, gathered } = CameraLink, SMALL = 87, TINY = 70;
+  const name = (c) => CameraLink.name(c.card, c.color);
+  let seen = null, code = '', token = '', filming = false, pc = null, pipe = null, watching = null;
 
-  async function api(msg) {
-    const res = await fetch('/api/camera', { method: 'POST', body: JSON.stringify({ code, token, ...msg }) });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(body.error || 'The server did not answer. Try again.');
-    return body;
-  }
+  const api = (msg) => CameraLink.api({ code, token, ...msg });
   function fail(e) { $('error').textContent = e ? e.message || String(e) : ''; $('error').hidden = !e; }
   function say(text) { if ($('link').textContent !== text) $('link').textContent = text; }
 
   // ---- Showing what was read, on either device ----
   function show(next) {
     seen = next;
-    const picture = video.videoWidth > 0;
-    $('stage').classList.toggle('drawn', !picture); video.hidden = !picture;
-    if (marks.width !== seen.w || marks.height !== seen.h) { marks.width = seen.w || 1; marks.height = seen.h || 1; }
-    pen.clearRect(0, 0, marks.width, marks.height);
-    // Keep writing readable even when a big picture is squeezed onto a phone.
-    const scale = marks.width / (marks.clientWidth || marks.width), text = 14 * scale;
-    pen.textAlign = 'center'; pen.textBaseline = 'middle'; pen.font = `700 ${text}px Rubik, system-ui, sans-serif`;
-    $('stage').style.setProperty('--r', marks.width / marks.height);
-    for (const c of seen.cards) {
-      // When cards look small, as on a phone, use just the number so the labels don't hide them.
-      const short = c.size / scale < 75, label = short ? (c.card === 'wW' ? 'W' : c.card === 'wF' ? '+4' : c.card ? { S: '⊘', R: '⇄', D: '+2' }[c.card[1]] || c.card[1] : '?') : name(c);
-      if (!picture) { pen.fillStyle = FILL[c.color]; pen.fillRect(c.x - c.size * 0.35, c.y - c.size * 0.55, c.size * 0.7, c.size * 1.1); }
-      const wide = pen.measureText(label).width + 10 * scale, y = picture ? Math.min(c.y + c.size * 0.6, marks.height - text) : c.y;
-      pen.fillStyle = !c.card ? '#fff' : short ? FILL[c.color] : '#171717';
-      pen.fillRect(c.x - wide / 2, y - text * 0.75, wide, text * 1.5);
-      pen.strokeStyle = '#fff'; pen.lineWidth = scale; pen.strokeRect(c.x - wide / 2, y - text * 0.75, wide, text * 1.5);
-      pen.fillStyle = !c.card || (short && c.color === 'y') ? '#171717' : '#fff'; pen.fillText(label, c.x, y);
-    }
+    CameraLink.draw({ stage: $('stage'), video, marks }, seen);
     const n = seen.cards.length, odd = seen.cards.filter((c) => !c.card).length;
     const size = seen.cards.map((c) => c.size).sort((a, b) => a - b)[n >> 1] || 0;
     const note = !n ? 'No cards found. Point the camera straight down at some cards.'
@@ -126,11 +102,6 @@
     await gathered(mine);
     await api({ do: 'answer', id: ask.id, sdp: mine.localDescription.sdp });
   }
-  const gathered = (p) => Promise.race([wait(2500), new Promise((ok) => {
-    const done = () => p.iceGatheringState === 'complete' && ok();
-    p.addEventListener('icegatheringstatechange', done); done();
-  })]);
-
   const jpeg = () => new Promise((ok) => frame.toBlob(ok, 'image/jpeg', 0.92));
   async function sendPicture(to) {
     const bytes = await (await jpeg()).arrayBuffer();
@@ -160,53 +131,15 @@
   $('forget').onclick = () => { taught = []; learn(); $('lesson').hidden = true; };
 
   // ---- The watching screen ----
-  let want = 0, parts = [], got = 0, id = '';
-  async function ask() {
-    pc?.close(); id = crypto.randomUUID(); video.srcObject = null; $('retry').hidden = true;
-    const mine = pc = new RTCPeerConnection();
-    mine.addTransceiver('video', { direction: 'recvonly' });
-    pipe = mine.createDataChannel('cards'); pipe.binaryType = 'arraybuffer';
-    pipe.onmessage = (m) => {
-      if (typeof m.data !== 'string') {
-        parts.push(m.data); got += m.data.byteLength;
-        if (want && got >= want) { download(new Blob(parts, { type: 'image/jpeg' })); want = got = 0; parts = []; }
-        return;
-      }
-      const msg = JSON.parse(m.data);
-      if (msg.picture) { want = msg.picture; got = 0; parts = []; } else { heard = Date.now(); show(msg); }
-    };
-    mine.ontrack = (e) => { video.srcObject = new MediaStream([e.track]); video.play().catch(() => {}); };
-    await mine.setLocalDescription(await mine.createOffer());
-    await gathered(mine);
-    await api({ do: 'ask', id, sdp: mine.localDescription.sdp });
-  }
-
   async function watch() {
     fail(); code = $('typed').value.toUpperCase().trim();
-    await api({ do: 'see' });
+    watching = await CameraLink.watch(code, video, { seen: show, say, fail, picture: download, stuck: (yes) => { $('retry').hidden = !yes; } });
     $('start').hidden = true; $('live').hidden = false; $('code').textContent = code; $('codeRow').hidden = false;
-    say('Connecting to the phone.');
-    let asked = Date.now(), linked = false, latest = 0;
-    const again = async () => { asked = Date.now(); linked = false; await ask().catch(fail); };
-    $('retry').onclick = again;
-    await again();
-    for (;; await wait(1200)) {
-      const now = Date.now();
-      if (now - heard < 5000) { linked = true; $('retry').hidden = true; fail(); say('Live from the phone.'); continue; }
-      if (linked) { say('Lost the phone. Connecting again.'); await again(); continue; }
-      if (document.hidden) continue;
-      try {
-        const r = await api({ do: 'see', id });
-        fail();
-        if (r.answer && pc.signalingState === 'have-local-offer') await pc.setRemoteDescription({ type: 'answer', sdp: r.answer });
-        if (r.seen && r.seen.at !== latest) { latest = r.seen.at; show(r.seen); }
-        if (now - asked > 20000) { say('Showing a drawing, not the picture. For the picture, put both devices on the same Wi-Fi.'); $('retry').hidden = false; }
-      } catch (e) { fail(e); }
-    }
+    $('retry').onclick = watching.again;
   }
 
   $('save').onclick = async () => {
-    if (filming) { const b = await jpeg(); if (b) download(b); } else if (pipe?.readyState === 'open') pipe.send('picture'); else fail(new Error('Pictures can only be saved while the live picture is showing.'));
+    if (filming) { const b = await jpeg(); if (b) download(b); } else if (!watching?.askPicture()) fail(new Error('Pictures can only be saved while the live picture is showing.'));
   };
   $('film').onclick = () => { $('film').disabled = true; film().catch(fail).finally(() => { $('film').disabled = false; }); };
   $('watch').onsubmit = (e) => { e.preventDefault(); watch().catch(fail); };
