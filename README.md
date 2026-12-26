@@ -36,11 +36,19 @@ To run it on a computer: `npm install`, then `npm run dev`.
 
 It plays out thousands of imaginary rounds for each card you could play and each colour you could call, and picks what wins most often.
 
-In a shared game the server uses everyone's real cards, so it knows which colour hurts the other players. The phone only gets the suggestion and reasons based on what everyone can see. If the server can't be reached, or on one phone, it falls back on your hand, the cards already played and the colours others had to draw on.
+In a shared game the server uses everyone's real cards, so it knows which colour hurts the other players. The phone only gets the suggestion and reasons based on what everyone can see. If the server can't be reached, or on one phone, it falls back on your hand and the cards already played.
+
+If someone still has cards to enter, it guesses only the missing ones, and the phone says the advice is weaker.
+
+In a shared game it can also suggest drawing on purpose, or keeping the card you drew, when that is clearly better. In `turns`, those have an `advice_chance` but no `advice_card`.
 
 Measured at a few hundred mid-game moments, compared with the first version: using everyone's cards made each choice about 4 to 5% more likely to win the round, and 4 to 8% for wilds.
 
 Official rules. It does not cover challenging a wild draw four.
+
+## Updates
+
+Phones reload themselves when the site changes, at a quiet moment. After changing anything in `public`, run `npm run stamp`, or the tests will fail.
 
 ## Checks
 

@@ -50,7 +50,7 @@ export async function handle(store, msg, save) {
         if (!token || me < 0) return reply(403, { error: 'You are not in this game any more.' });
         if (msg.do === 'hand') {
           if (msg.v !== t.v) return reply(409, { error: 'The table just changed.', game: view(t, token) });
-          const { table, advice } = takeHand(t, me, msg.hand, Number.isFinite(msg.at) ? msg.at : 0);
+          const { table, advice } = takeHand(t, me, msg.hand, Number.isFinite(msg.at) ? msg.at : 0, msg.moves === true);
           const { modified } = await store.setJSON(code, table, { onlyIfMatch: found.etag });
           if (modified) return reply(200, { v: t.v, advice });
           continue;

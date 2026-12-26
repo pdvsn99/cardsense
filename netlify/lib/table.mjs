@@ -54,6 +54,8 @@ export function act(table, me, msg) {
     p.count += k;
     engine.lacks.gain(p.lack ??= {}, k);
   };
+  // A draw only gives something away if they had to: they may have drawn on purpose.
+  const stuck = () => mine.hand?.length !== mine.count || !mine.hand.some(c => engine.canPlay(c, mine.hand, t.top, t.color));
   const setTop = (top, color) => { t.pile = [...(t.pile ?? []), t.top]; t.top = top; t.color = color; };
   // Undo steps back once, so remember the table as it was.
   const remember = (type, extra = {}) => {
@@ -106,14 +108,16 @@ export function act(table, me, msg) {
     myTurn();
     must(!t.drew, 'You already drew. Play the card or pass.');
     remember('draw');
-    engine.lacks.pass(mine.lack ??= {}, t.color);
+    // What they held before, to tell which card is the new one.
+    t.held = mine.hand?.length === mine.count ? [...mine.hand] : null;
+    if (stuck()) engine.lacks.pass(mine.lack ??= {}, t.color);
     give(mine, 1);
     t.drew = true;
   } else if (msg.do === 'pass') {
     myTurn();
     must(t.drew, 'Draw a card before you pass.');
     remember('pass');
-    engine.lacks.pass(mine.lack ??= {}, t.color);
+    if (stuck()) engine.lacks.pass(mine.lack ??= {}, t.color);
     t.drew = false;
     t.turn = seat(1);
   } else if (msg.do === 'undo') {
@@ -135,7 +139,7 @@ export function act(table, me, msg) {
     playing();
     must(Number.isInteger(msg.count) && msg.count > 0 && msg.count < 100, 'That is not a number of cards.');
     remember('count');
-    Object.assign(mine, { count: msg.count, lack: {} });
+    Object.assign(mine, { count: msg.count, lack: {}, hand: null });
   } else if (msg.do === 'end') {
     playing();
     finish(null);
@@ -159,28 +163,39 @@ export function act(table, me, msg) {
 // If it is that player's turn, also works out their advice from everyone's cards.
 // Returns { table, advice }. The version stays the same: nothing visible changed.
 // at: when the phone changed it, so an older copy of the page can't overwrite a newer hand.
-export function takeHand(table, me, hand, at = 0) {
+// moves: whether this phone can show advice to draw on purpose.
+export function takeHand(table, me, hand, at = 0, moves = false) {
   const t = structuredClone(table), mine = t.players[me], n = t.players.length;
   must(t.status === 'playing', 'No round is being played.');
   must(Array.isArray(hand) && hand.length === mine.count && hand.every(c => CARDS.has(c)), 'Your hand does not match the table yet.');
   if (at >= (mine.handAt ?? 0)) Object.assign(mine, { hand: hand.slice(), handAt: at });
   if (t.turn !== me) return { table: t, advice: null };
   const rivals = Array.from({ length: n - 1 }, (_, k) => t.players[(((me + t.dir * (k + 1)) % n) + n) % n]);
-  const best = engine.advise({ hand: mine.hand?.length === mine.count ? mine.hand : hand, top: t.top, color: t.color, others: rivals.map(p => p.count), seen: t.pile ?? [], lack: rivals.map(p => p.lack ?? {}),
-    known: rivals.map(p => (p.hand?.length === p.count ? p.hand : null)) }, 3000)[0] ?? null;
+  const held = mine.hand?.length === mine.count ? mine.hand : hand;
+  const best = engine.advise({ hand: held, only: drawnCard(t, held), moves, top: t.top, color: t.color, others: rivals.map(p => p.count), seen: t.pile ?? [], lack: rivals.map(p => p.lack ?? {}),
+    known: rivals.map(p => (p.hand && p.hand.length <= p.count ? p.hand : null)) }, 3000)[0] ?? null;
   if (best && t.rec?.advice) t.rec.advice[t.v] = { card: best.card, color: best.color, chance: best.chance };
   // The chance would hint at what others hold, so it goes in the record, not to the phone.
-  return { table: t, advice: best && { card: best.card, color: best.color, why: best.why } };
+  return { table: t, advice: best && { ...(best.move && { move: best.move }), card: best.card, color: best.color, why: best.why } };
+}
+
+// The card the current player just drew, or undefined if that isn't clear.
+function drawnCard(t, hand) {
+  if (!t.drew || !t.held || !hand || hand.length !== t.held.length + 1) return undefined;
+  const rest = hand.slice();
+  for (const c of t.held) { const i = rest.indexOf(c); if (i < 0) return undefined; rest.splice(i, 1); }
+  return rest[0];
 }
 
 // What a phone is allowed to see: no secret tokens, and only your own hand.
 export function view(t, token) {
   const me = token ? t.players.findIndex(p => p.token === token) : -1;
   return {
-    code: t.code, v: t.v, round: t.round, id: t.rec?.id ?? null, status: t.status, turn: t.turn, dir: t.dir, top: t.top, color: t.color,
+    app: engine.VERSION, code: t.code, v: t.v, round: t.round, id: t.rec?.id ?? null, status: t.status, turn: t.turn, dir: t.dir, top: t.top, color: t.color,
     drew: t.drew, winner: t.winner, last: t.last, seen: t.pile ?? [], canUndo: !!t.before,
     // Your own hand, so every copy of the page on your phone shows the same cards.
-    me, hand: t.players[me]?.hand ?? null, handAt: t.players[me]?.handAt ?? 0,
-    players: t.players.map(({ name, count, lack }) => ({ name, count, lack: lack ?? {} })),
+    me, hand: t.players[me]?.hand ?? null, handAt: t.players[me]?.handAt ?? 0, drawn: t.turn === me ? drawnCard(t, t.players[me]?.hand) ?? null : null,
+    // ready: they have entered all their cards, so the advice can use them.
+    players: t.players.map(({ name, count, hand }) => ({ name, count, ready: hand?.length === count })),
   };
 }
