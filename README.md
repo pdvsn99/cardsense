@@ -57,3 +57,7 @@ Phones reload themselves when the site changes, at a quiet moment. After changin
     npm test
     node tools/simulate.js
     node tools/simulate.js --tune
+
+## Reading cards with a camera (in progress)
+
+`camera/reader.js` finds and names cards in a picture taken from above. It runs on the phone and sends nothing anywhere. It isn't connected to the app yet: it still needs examples of the remaining symbols (0, 2, 3, +2 and the plain wild). The plan is an iPhone looking down at both hands (face up) and the discard pile, and an iPad both players share, showing whose turn it is and the best move.

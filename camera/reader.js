@@ -1,0 +1,165 @@
+// Finds and names cards in a picture taken from above. No network, no libraries.
+//
+// How it works: every coloured card has a big tilted oval of solid colour.
+// 1. Give each pixel a class: red, yellow, green, blue, black, white or other.
+// 2. Join touching pixels of one colour, and keep the shapes that are ovals.
+//    The oval gives the card's place, size, tilt and colour.
+// 3. Look at the white symbol inside the oval and compare it, both ways up,
+//    with the known symbols.
+// Wild cards have black corners instead: two matching black shapes make a card.
+(function (root) {
+  const N = 32; // symbols are compared on an N x N grid laid over the oval
+  const COLORS = ['', 'r', 'y', 'g', 'b', 'k', 'w'];
+
+  function classify(r, g, b) {
+    const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+    if (max < 75) return 5;
+    if (d > 0.42 * max && max > 70) {
+      let h = max === r ? ((g - b) / d) * 60 : max === g ? 120 + ((b - r) / d) * 60 : 240 + ((r - g) / d) * 60;
+      if (h < 0) h += 360;
+      if (h < 25 || h > 335) return 1;
+      if (h >= 36 && h < 62) return 2;
+      if (h >= 65 && h < 165) return 3;
+      if (h >= 190 && h < 260) return 4;
+      return 0;
+    }
+    return max > 110 && d < 0.3 * max ? 6 : 0;
+  }
+
+  // Joined-up areas of one class, with their holes filled in for measuring.
+  function shapes(cls, w, h, smallest) {
+    const seen = new Uint8Array(w * h), stack = new Int32Array(w * h), out = [];
+    for (let s = 0; s < w * h; s++) {
+      const c = cls[s];
+      if (seen[s] || c < 1 || c > 5) continue;
+      let top = 0, n = 0, x0 = w, x1 = 0, y0 = h, y1 = 0;
+      const px = [];
+      stack[top++] = s; seen[s] = 1;
+      while (top) {
+        const p = stack[--top], x = p % w, y = (p / w) | 0;
+        px.push(p); n++;
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        if (x > 0 && !seen[p - 1] && cls[p - 1] === c) { seen[p - 1] = 1; stack[top++] = p - 1; }
+        if (x < w - 1 && !seen[p + 1] && cls[p + 1] === c) { seen[p + 1] = 1; stack[top++] = p + 1; }
+        if (y > 0 && !seen[p - w] && cls[p - w] === c) { seen[p - w] = 1; stack[top++] = p - w; }
+        if (y < h - 1 && !seen[p + w] && cls[p + w] === c) { seen[p + w] = 1; stack[top++] = p + w; }
+      }
+      if (n < smallest) continue;
+      out.push(measure(px, c, w, x0, y0, x1, y1));
+    }
+    return out;
+  }
+
+  function measure(px, c, w, x0, y0, x1, y1) {
+    const bw = x1 - x0 + 3, bh = y1 - y0 + 3, m = new Uint8Array(bw * bh);
+    for (const p of px) m[(((p / w) | 0) - y0 + 1) * bw + (p % w) - x0 + 1] = 1;
+    const q = [0]; m[0] = 2; // flood the outside; whatever is left is the shape and its holes
+    while (q.length) {
+      const p = q.pop(), x = p % bw;
+      if (x > 0 && !m[p - 1]) { m[p - 1] = 2; q.push(p - 1); }
+      if (x < bw - 1 && !m[p + 1]) { m[p + 1] = 2; q.push(p + 1); }
+      if (p >= bw && !m[p - bw]) { m[p - bw] = 2; q.push(p - bw); }
+      if (p < bw * (bh - 1) && !m[p + bw]) { m[p + bw] = 2; q.push(p + bw); }
+    }
+    let n = 0, sx = 0, sy = 0, xx = 0, yy = 0, xy = 0;
+    for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) if (m[y * bw + x] !== 2) {
+      n++; sx += x; sy += y; xx += x * x; yy += y * y; xy += x * y;
+    }
+    const mx = sx / n, my = sy / n;
+    xx = xx / n - mx * mx; yy = yy / n - my * my; xy = xy / n - mx * my;
+    const mid = (xx + yy) / 2, r = Math.hypot((xx - yy) / 2, xy);
+    const a = 2 * Math.sqrt(mid + r), b = 2 * Math.sqrt(Math.max(mid - r, 0.01));
+    const angle = Math.atan2(2 * xy, xx - yy) / 2, cos = Math.cos(angle), sin = Math.sin(angle);
+    let miss = 0; // how far the shape is from a perfect oval of the same size
+    for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) {
+      const u = ((x - mx) * cos + (y - my) * sin) / a, v = ((y - my) * cos - (x - mx) * sin) / b;
+      if ((u * u + v * v <= 1) !== (m[y * bw + x] !== 2)) miss++;
+    }
+    return { c, n, solid: px.length / n, x: mx + x0 - 1, y: my + y0 - 1, a, b, angle, miss: miss / n };
+  }
+
+  // The white symbol inside an oval, as N x N numbers from 0 to 1.
+  function symbol(img, o) {
+    const { width: w, height: h, data } = img, k = data.length / (w * h);
+    const cos = Math.cos(o.angle), sin = Math.sin(o.angle), g = new Float32Array(N * N), light = [];
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const u = ((i + 0.5) / N * 2 - 1) * 0.72 * o.a, v = ((j + 0.5) / N * 2 - 1) * 0.86 * o.b;
+      const x = o.x + u * cos - v * sin, y = o.y + u * sin + v * cos;
+      const xi = Math.max(0, Math.min(w - 2, Math.floor(x))), yi = Math.max(0, Math.min(h - 2, Math.floor(y)));
+      const fx = Math.max(0, Math.min(1, x - xi)), fy = Math.max(0, Math.min(1, y - yi));
+      const low = (X, Y) => { const p = (Y * w + X) * k; return Math.min(data[p], data[p + 1], data[p + 2]); };
+      const t = (low(xi, yi) * (1 - fx) + low(xi + 1, yi) * fx) * (1 - fy) + (low(xi, yi + 1) * (1 - fx) + low(xi + 1, yi + 1) * fx) * fy;
+      g[j * N + i] = t; light.push(t);
+    }
+    light.sort((p, q) => p - q);
+    const lo = light[(light.length * 0.1) | 0], hi = light[(light.length * 0.97) | 0];
+    for (let i = 0; i < g.length; i++) g[i] = Math.max(0, Math.min(1, (g[i] - lo) / (hi - lo || 1)));
+    return g;
+  }
+
+  // Likeness from -1 to 1, allowing the symbol to sit a square or two off.
+  function alike(g, t, flip) {
+    let best = -1;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      let n = 0, a = 0, b = 0, aa = 0, bb = 0, ab = 0;
+      for (let j = 2; j < N - 2; j++) for (let i = 2; i < N - 2; i++) {
+        const p = flip ? g[(N - 1 - j) * N + N - 1 - i] : g[j * N + i], q = t[(j + dy) * N + i + dx];
+        n++; a += p; b += q; aa += p * p; bb += q * q; ab += p * q;
+      }
+      const s = (n * ab - a * b) / Math.sqrt((n * aa - a * a) * (n * bb - b * b) || 1);
+      if (s > best) best = s;
+    }
+    return best;
+  }
+
+  // Each card: { card, x, y, size, score, sure }. `card` is null when a card is
+  // there but its symbol can't be named. `known` is a list of [symbol, grid].
+  function read(img, known, opts = {}) {
+    const { width: w, height: h, data } = img, k = data.length / (w * h), cls = new Uint8Array(w * h);
+    // How bright is this picture? Judge dark and light against that, so a dim room still works.
+    const bright = new Uint32Array(256);
+    let left = 0;
+    for (let i = 0; i < w * h; i += 7) { bright[Math.max(data[i * k], data[i * k + 1], data[i * k + 2])]++; left++; }
+    let level = 255;
+    for (left *= 0.03; level > 60 && left > 0; level--) left -= bright[level];
+    const gain = 215 / level;
+    // Average each pixel with its neighbours, which hides the speckle cameras add in low light.
+    const mix = (i, c) => (data[i * k + c] * 2 + data[(i - 1) * k + c] + data[(i + 1) * k + c] + data[(i - w) * k + c] + data[(i + w) * k + c]) / 6 * gain;
+    for (let i = w; i < w * (h - 1); i++) cls[i] = classify(mix(i, 0), mix(i, 1), mix(i, 2));
+    const all = shapes(cls, w, h, opts.smallest || 150), cards = [];
+
+    const dark = all.filter((s) => s.c === 5 && s.solid > 0.5);
+    for (let i = 0; i < dark.length; i++) for (let j = i + 1; j < dark.length; j++) {
+      const p = dark[i], q = dark[j], far = Math.hypot(p.x - q.x, p.y - q.y);
+      const ratio = far / Math.sqrt((p.n + q.n) / 2);
+      if (Math.max(p.n, q.n) > 1.35 * Math.min(p.n, q.n) || ratio < 1.9 || ratio > 2.9) continue;
+      const turn = Math.abs(Math.sin(p.angle - q.angle)), stretch = (p.a / p.b) / (q.a / q.b);
+      if (turn > 0.3 || stretch > 1.4 || stretch < 0.7) continue;
+      const x = (p.x + q.x) / 2, y = (p.y + q.y) / 2, seen = {};
+      for (let dy = -0.3; dy <= 0.3; dy += 0.02) for (let dx = -0.3; dx <= 0.3; dx += 0.02) {
+        const c = cls[Math.round(y + dy * far) * w + Math.round(x + dx * far)]; seen[c] = (seen[c] || 0) + 1;
+      }
+      const hues = [1, 2, 3, 4].filter((c) => (seen[c] || 0) > 15).length;
+      if (hues < 3) continue;
+      // The +4 has small pictures of cards on a white oval. A plain wild's oval is all colour.
+      const white = (seen[6] || 0) / 961;
+      cards.push({ card: white > 0.12 ? 'wF' : 'wW', x, y, size: far * 1.45, score: 1, sure: 1, ratio, white });
+    }
+
+    for (const o of all) {
+      if (o.c > 4 || o.miss > 0.09 || o.a / o.b < 1.5 || o.a / o.b > 2.7) continue;
+      if (cards.some((c) => Math.hypot(c.x - o.x, c.y - o.y) < c.size * 0.45)) continue;
+      const g = symbol(img, o), best = {};
+      for (const [name, t] of known) best[name] = Math.max(best[name] ?? -1, alike(g, t, false), alike(g, t, true));
+      const rank = Object.entries(best).sort((p, q) => q[1] - p[1]);
+      const [name, score] = rank[0] || [null, 0], sure = score - (rank[1] ? rank[1][1] : 0);
+      const ok = score > 0.8 && sure > 0.04;
+      cards.push({ card: ok ? COLORS[o.c] + name : null, color: COLORS[o.c], guess: name, x: o.x, y: o.y, size: o.a * 2.1, score, sure, oval: o, grid: g });
+    }
+    // Drop ovals found inside a bigger card, such as the holes in an 8.
+    return cards.filter((c) => !cards.some((d) => d !== c && d.size > c.size * 1.5 && Math.hypot(c.x - d.x, c.y - d.y) < d.size / 2));
+  }
+
+  const api = { read, classify, symbol, alike, N };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.CardReader = api;
+})(typeof self !== 'undefined' ? self : this);
