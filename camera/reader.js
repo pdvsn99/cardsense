@@ -141,9 +141,9 @@
       }
       const hues = [1, 2, 3, 4].filter((c) => (seen[c] || 0) > 15).length;
       if (hues < 3) continue;
-      // The +4 has small pictures of cards on a white oval. A plain wild's oval is all colour.
-      const white = (seen[6] || 0) / 961;
-      cards.push({ card: white > 0.12 ? 'wF' : 'wW', x, y, size: far * 1.45, score: 1, sure: 1, ratio, white });
+      // The plain wild has a thick black band behind its name. The +4's middle is mostly white and colour.
+      const black = (seen[5] || 0) / 961, white = (seen[6] || 0) / 961;
+      cards.push({ card: black > white ? 'wW' : 'wF', x, y, size: far * 1.45, score: 1, sure: 1, ratio, white, black });
     }
 
     for (const o of all) {

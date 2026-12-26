@@ -60,4 +60,4 @@ Phones reload themselves when the site changes, at a quiet moment. After changin
 
 ## Reading cards with a camera (in progress)
 
-`camera/reader.js` finds and names cards in a picture taken from above. It runs on the phone and sends nothing anywhere. It isn't connected to the app yet: it still needs examples of the remaining symbols (0, 2, 3, +2 and the plain wild). The plan is an iPhone looking down at both hands (face up) and the discard pile, and an iPad both players share, showing whose turn it is and the best move.
+`camera/reader.js` finds and names cards in a picture taken from above. It runs on the phone and sends nothing anywhere. It isn't connected to the app yet: it still needs an example of a 3, and testing on photos of a real table. What it has learned is in `camera/symbols.js`. The plan is an iPhone looking down at both hands (face up) and the discard pile, and an iPad both players share, showing whose turn it is and the best move.
