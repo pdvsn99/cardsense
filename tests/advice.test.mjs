@@ -60,6 +60,17 @@ test('a hand must match the count, and playing keeps it in step', () => {
   assert.deepEqual(act(u, 1, { do: 'undo' }).players[0].hand, ANN);
 });
 
+test('an old copy of the page cannot overwrite a newer hand, and is given the new one', () => {
+  let t = takeHand(start(), 0, ANN, 100).table;
+  t = takeHand(t, 0, ['r1', 'r2', 'r3', 'r4', 'r6', 'r7', 'r8'], 50).table;
+  assert.deepEqual(view(t, 't0').hand, ANN);
+  assert.equal(view(t, 't1').hand, null);
+  assert.equal(view(t, 'guess').hand, null);
+  t = play(t, 0, 'wW', 'b');
+  assert.deepEqual(view(t, 't0').hand, ANN.slice(1));
+  assert.deepEqual(view(act(t, 1, { do: 'undo' }), 't0').hand, ANN);
+});
+
 test('a round begun on the old version carries on', () => {
   const { pile, deck, ...old } = start();
   old.players = old.players.map(({ name, token, count }) => ({ name, token, count }));
