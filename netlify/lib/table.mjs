@@ -1,5 +1,5 @@
-// The shared table: everything both phones can see. While a round is being played
-// nobody's hand is sent here, only how many cards they hold.
+// The shared table. It holds everyone's hand so the advice can use them, but view()
+// decides what a phone may see, and that never includes someone else's hand.
 import { randomUUID } from 'node:crypto';
 import engine from '../../public/engine.js';
 
@@ -47,12 +47,21 @@ export function act(table, me, msg) {
   const seat = k => (((t.turn + t.dir * k) % n) + n) % n;
   const playing = () => must(t.status === 'playing', 'No round is being played.');
   const myTurn = () => { playing(); must(t.turn === me, `It is ${t.players[t.turn].name}'s turn.`); };
+  // Gives someone cards, turning the pile over when the draw pile runs out.
+  const give = (p, k) => {
+    if (t.deck < k) { t.deck += (t.pile ?? []).length; t.pile = []; }
+    t.deck -= k;
+    p.count += k;
+    engine.lacks.gain(p.lack ??= {}, k);
+  };
+  const setTop = (top, color) => { t.pile = [...(t.pile ?? []), t.top]; t.top = top; t.color = color; };
   // Undo steps back once, so remember the table as it was.
   const remember = (type, extra = {}) => {
     const { before, ...was } = table;
-    t.before = { ...was, players: table.players.map(p => p.count) };
+    t.before = { ...was, players: table.players.map(({ count, lack, hand, handAt }) => ({ count, lack, hand, handAt })) };
     t.last = { id: t.v + 1, type, by: mine.name, seat: me, ...extra };
-    t.rec?.moves.push({ v: t.v, seat: me, type, ...extra, top: t.top, top_color: t.color, dir: t.dir, counts: t.players.map(p => p.count) });
+    t.rec?.moves.push({ v: t.v, seat: me, type, ...extra, top: t.top, top_color: t.color, dir: t.dir, counts: t.players.map(p => p.count),
+      ...(['play', 'draw', 'pass'].includes(type) && mine.hand?.length === mine.count && { hand: [...mine.hand] }) });
   };
 
   // Keep the last few finished rounds until every phone has sent its hands.
@@ -68,9 +77,10 @@ export function act(table, me, msg) {
     checkTop(msg);
     must(Number.isInteger(msg.turn) && t.players[msg.turn], 'Pick who goes first.');
     Object.assign(t, { status: 'playing', round: t.round + 1, top: msg.top, color: msg.color, turn: msg.turn, dir: 1, drew: false, winner: null, before: null, last: null });
-    for (const p of t.players) p.count = 7;
+    for (const p of t.players) Object.assign(p, { count: 7, lack: {}, hand: null, handAt: 0 });
+    Object.assign(t, { pile: [], deck: 108 - 7 * n - 1 });
     t.rec = { id: randomUUID(), code: t.code, started_at: new Date().toISOString(), players: t.players.map(p => p.name), tokens: t.players.map(p => p.token),
-      first_seat: t.turn, start_top: t.top, start_color: t.color, moves: [] };
+      first_seat: t.turn, start_top: t.top, start_color: t.color, moves: [], advice: {} };
   } else if (msg.do === 'play') {
     myTurn();
     const { card, color } = msg;
@@ -80,25 +90,30 @@ export function act(table, me, msg) {
     must(engine.canPlay(card, [], t.top, t.color), 'That card does not go on the top discard.');
     remember('play', { card, color });
     mine.count--;
-    Object.assign(t, { top: card, color, drew: false });
+    engine.lacks.play(mine.lack ??= {}, t.drew);
+    const at = mine.hand?.indexOf(card) ?? -1;
+    if (at >= 0) mine.hand.splice(at, 1); else mine.hand = null;
+    setTop(card, color);
+    t.drew = false;
     if (mine.count <= 0) { mine.count = 0; t.status = 'over'; t.winner = mine.name; finish(me); return stamp(t); }
     const v = card[1];
     let step = 1;
     if (v === 'R') { if (n === 2) step = 2; else t.dir = -t.dir; }
     if ('SDF'.includes(v)) { step = 2; t.last.hit = t.players[seat(1)].name; }
-    if (v === 'D') t.players[seat(1)].count += t.last.drew = 2;
-    if (v === 'F') t.players[seat(1)].count += t.last.drew = 4;
+    if (v === 'D' || v === 'F') give(t.players[seat(1)], t.last.drew = v === 'D' ? 2 : 4);
     t.turn = seat(step);
   } else if (msg.do === 'draw') {
     myTurn();
     must(!t.drew, 'You already drew. Play the card or pass.');
     remember('draw');
-    mine.count++;
+    engine.lacks.pass(mine.lack ??= {}, t.color);
+    give(mine, 1);
     t.drew = true;
   } else if (msg.do === 'pass') {
     myTurn();
     must(t.drew, 'Draw a card before you pass.');
     remember('pass');
+    engine.lacks.pass(mine.lack ??= {}, t.color);
     t.drew = false;
     t.turn = seat(1);
   } else if (msg.do === 'undo') {
@@ -106,18 +121,21 @@ export function act(table, me, msg) {
     const { players, v, ...was } = t.before;
     const undone = t.last;
     Object.assign(t, was, { before: null, last: { id: t.v + 1, type: 'undo', by: mine.name, seat: me, undone } });
-    t.players.forEach((p, i) => { p.count = players[i]; });
+    t.players.forEach((p, i) => { typeof players[i] === 'number' ? p.count = players[i] : Object.assign(p, players[i], { handAt: Math.max(p.handAt ?? 0, players[i].handAt ?? 0) }); });
   } else if (msg.do === 'fix') {
     playing();
     checkTop(msg);
     must(Number.isInteger(msg.turn) && t.players[msg.turn], 'Pick whose turn it is.');
     remember('fix');
-    Object.assign(t, { top: msg.top, color: msg.color, turn: msg.turn, dir: msg.dir === -1 ? -1 : 1, drew: false });
+    if (msg.top !== t.top) setTop(msg.top, msg.color);
+    // Someone's turn may have been missed, so what we worked out may be wrong.
+    for (const p of t.players) p.lack = {};
+    Object.assign(t, { color: msg.color, turn: msg.turn, dir: msg.dir === -1 ? -1 : 1, drew: false });
   } else if (msg.do === 'count') {
     playing();
     must(Number.isInteger(msg.count) && msg.count > 0 && msg.count < 100, 'That is not a number of cards.');
     remember('count');
-    mine.count = msg.count;
+    Object.assign(mine, { count: msg.count, lack: {} });
   } else if (msg.do === 'end') {
     playing();
     finish(null);
@@ -137,12 +155,32 @@ export function act(table, me, msg) {
   return stamp(t);
 }
 
-// What a phone is allowed to see: no secret tokens.
+// Takes in a phone's own hand, once it matches the number of cards it should hold.
+// If it is that player's turn, also works out their advice from everyone's cards.
+// Returns { table, advice }. The version stays the same: nothing visible changed.
+// at: when the phone changed it, so an older copy of the page can't overwrite a newer hand.
+export function takeHand(table, me, hand, at = 0) {
+  const t = structuredClone(table), mine = t.players[me], n = t.players.length;
+  must(t.status === 'playing', 'No round is being played.');
+  must(Array.isArray(hand) && hand.length === mine.count && hand.every(c => CARDS.has(c)), 'Your hand does not match the table yet.');
+  if (at >= (mine.handAt ?? 0)) Object.assign(mine, { hand: hand.slice(), handAt: at });
+  if (t.turn !== me) return { table: t, advice: null };
+  const rivals = Array.from({ length: n - 1 }, (_, k) => t.players[(((me + t.dir * (k + 1)) % n) + n) % n]);
+  const best = engine.advise({ hand: mine.hand?.length === mine.count ? mine.hand : hand, top: t.top, color: t.color, others: rivals.map(p => p.count), seen: t.pile ?? [], lack: rivals.map(p => p.lack ?? {}),
+    known: rivals.map(p => (p.hand?.length === p.count ? p.hand : null)) }, 3000)[0] ?? null;
+  if (best && t.rec?.advice) t.rec.advice[t.v] = { card: best.card, color: best.color, chance: best.chance };
+  // The chance would hint at what others hold, so it goes in the record, not to the phone.
+  return { table: t, advice: best && { card: best.card, color: best.color, why: best.why } };
+}
+
+// What a phone is allowed to see: no secret tokens, and only your own hand.
 export function view(t, token) {
+  const me = token ? t.players.findIndex(p => p.token === token) : -1;
   return {
     code: t.code, v: t.v, round: t.round, id: t.rec?.id ?? null, status: t.status, turn: t.turn, dir: t.dir, top: t.top, color: t.color,
-    drew: t.drew, winner: t.winner, last: t.last, canUndo: !!t.before,
-    me: token ? t.players.findIndex(p => p.token === token) : -1,
-    players: t.players.map(({ name, count }) => ({ name, count })),
+    drew: t.drew, winner: t.winner, last: t.last, seen: t.pile ?? [], canUndo: !!t.before,
+    // Your own hand, so every copy of the page on your phone shows the same cards.
+    me, hand: t.players[me]?.hand ?? null, handAt: t.players[me]?.handAt ?? 0,
+    players: t.players.map(({ name, count, lack }) => ({ name, count, lack: lack ?? {} })),
   };
 }

@@ -9,14 +9,18 @@
   // Quick rules of thumb, used for the imaginary players inside advise().
   // tools/simulate.js --tune found these numbers by playing thousands of rounds.
   const WEIGHTS = {
-    follow: 0.25,   // more cards left in the colour I leave in play
-    match: 0.125,   // more cards left with the same number or symbol
-    keepWild: 16,   // cost of spending a wild
+    follow: 0.5,    // more cards left in the colour I leave in play
+    match: 0.126,   // more cards left with the same number or symbol
+    keepWild: 8,    // cost of spending a wild
     keepFour: 20,   // cost of spending a wild draw four
-    action: 0.25,   // skipping someone is mildly good at any time
-    danger: 4,      // ...and much better when the next player is nearly out
-    reverse: 0.5,   // turn play towards whoever holds more cards
+    action: 0,      // skipping someone, at any time
+    danger: 2,      // skipping someone who is nearly out
+    reverse: 1,     // turn play towards whoever holds more cards
   };
+  // With two players a skip or reverse gives another turn, so attack whenever
+  // possible and otherwise just save the wilds.
+  const DUEL = { follow: 0, match: 0, keepWild: 16, keepFour: 10, action: 0.063, danger: 0, reverse: 0 };
+  const rulesFor = others => (others.length === 1 ? DUEL : WEIGHTS);
 
   const isWild = c => c[0] === 'w';
   const copies = c => (isWild(c) ? 4 : c[1] === '0' ? 1 : 2);
@@ -42,7 +46,7 @@
 
   // others: how many cards each opponent holds, in turn order, next player first.
   // Returns every legal play, best first, by rules of thumb alone.
-  function suggest({ hand, top, color, others }, w = WEIGHTS) {
+  function suggest({ hand, top, color, others }, w = rulesFor(others)) {
     const next = others[0], prev = others[others.length - 1];
     const heads = others.length === 1;
     const plays = [];
@@ -69,7 +73,7 @@
 
   // The same choice as suggest()[0], counted in one pass. advise() calls this
   // hundreds of thousands of times, so it avoids building lists.
-  function quick({ hand, top, color, others }, w = WEIGHTS) {
+  function quick({ hand, top, color, others }, w = rulesFor(others)) {
     const next = threat(others[0]), prev = threat(others[others.length - 1]);
     const heads = others.length === 1, topWild = isWild(top);
     const inColor = { r: 0, y: 0, g: 0, b: 0, w: 0 }, inValue = {};
@@ -92,7 +96,8 @@
     return best;
   }
 
-  function explain({ card, color: c }, { hand, others }) {
+  // Only uses what everyone can see, so it never gives away someone's cards.
+  function explain({ card, color: c }, { hand, others, seen = [], lack = [] }) {
     const next = others[0], prev = others[others.length - 1], heads = others.length === 1;
     const rest = hand.slice();
     rest.splice(rest.indexOf(card), 1);
@@ -109,8 +114,12 @@
       why.push(`It turns play away from the next player, who is down to ${left(next)}.`);
     if (same) why.push(`You have ${left(same).replace('card', COLOR_NAMES[c] + ' card')} left to follow it with.`);
     if (!isWild(card) && rest.some(isWild)) why.push('It saves your wild for when you are stuck.');
-    if (isWild(card) && !same) why.push('A wild card gets you out of having nothing better to play.');
-    if (!why.length) why.push('It is the best fit for the cards you have left.');
+    if (isWild(card)) {
+      const gone = seen.filter(x => x[0] === c).length;
+      if (gone > 5) why.push(`${gone} of the 25 ${COLOR_NAMES[c]} cards have already been played.`);
+      if (lack.some(l => l && l[c] === 0)) why.push(`Someone had to draw on ${COLOR_NAMES[c]}, so they had none then.`);
+    }
+    if (!why.length) why.push('It did best when the app played out the rest of the round.');
     return why;
   }
 
@@ -131,10 +140,36 @@
     return a;
   };
 
+  // What everyone can work out about a player's hand. lack.r = 0 means they hold no
+  // red, because they had to draw on red. It counts up as they pick up new cards
+  // that might be red. lack.w is the same for wilds. No entry means nobody knows.
+  const lacks = {
+    gain(lack, n) { for (const c in lack) lack[c] += n; },
+    draw(lack, color) { lack[color] = 0; lack.w = 0; lacks.gain(lack, 1); },
+    pass(lack, color) { lack[color] = 0; lack.w = 0; },
+    // Straight after drawing, the only card that can be played is the new one.
+    play(lack, drew) { if (drew) for (const c in lack) lack[c] = Math.max(0, lack[c] - 1); },
+  };
+
+  // Takes n cards from the end of a shuffled deck, keeping to what is known.
+  function dealTo(deck, n, lack) {
+    if (!lack || !Object.keys(lack).length) return deck.splice(-n, n);
+    const hand = [], held = {};
+    for (let i = deck.length - 1; i >= 0 && hand.length < n; i--) {
+      const c = deck[i][0];
+      if (c in lack && (held[c] || 0) >= lack[c]) continue;
+      held[c] = (held[c] || 0) + 1;
+      hand.push(deck.splice(i, 1)[0]);
+    }
+    while (hand.length < n && deck.length) hand.push(deck.pop());
+    return hand;
+  }
+
   // Plays a round to the end and returns the winner's seat, or -1 if it stalls.
   // g: { hands, deck, discard, color, turn, dir }, changed as it goes.
   // players: one function per seat, (state, rnd) => { card, color } or nothing to draw.
   // first: a play the current seat is made to start with.
+  // g.lack: optional, one entry per seat. If given, it is kept up to date.
   function finish(g, players, rnd, first) {
     const n = players.length, { hands, deck, discard } = g;
     const seat = k => (((g.turn + g.dir * k) % n) + n) % n;
@@ -143,21 +178,35 @@
         if (!deck.length) deck.push(...shuffle(discard.splice(0, discard.length - 1), rnd));
         if (!deck.length) return;
         hands[who].push(deck.pop());
+        if (g.lack) lacks.gain(g.lack[who], 1);
       }
     };
     for (let t = 0; t < 1000; t++) {
       const hand = hands[g.turn], top = discard[discard.length - 1], others = [];
       for (let k = 1; k < n; k++) others.push(hands[seat(k)].length);
       const state = { hand, top, color: g.color, others };
+      if (g.lack) {
+        state.seen = discard.slice(0, -1);
+        state.lack = others.map((_, k) => g.lack[seat(k + 1)]);
+      }
       let play = first || players[g.turn](state, rnd);
       first = null;
       // Nothing to play: draw one. Only the drawn card can now be legal.
-      if (!play) { draw(g.turn, 1); play = players[g.turn](state, rnd); }
+      let drew = false;
+      if (!play) {
+        const lack = g.lack?.[g.turn];
+        if (lack) lacks.pass(lack, g.color);
+        draw(g.turn, 1);
+        drew = true;
+        play = players[g.turn](state, rnd);
+        if (lack && !play) lacks.pass(lack, g.color);
+      }
       let step = 1;
       if (play) {
         if (!canPlay(play.card, hand, top, g.color)) throw new Error('illegal play ' + play.card);
         hand.splice(hand.indexOf(play.card), 1);
         discard.push(play.card);
+        if (g.lack) lacks.play(g.lack[g.turn], drew);
         g.color = play.color;
         const v = play.card[1];
         if (!hand.length) return g.turn;
@@ -171,19 +220,22 @@
     return -1;
   }
 
+  // state.seen: cards played since the pile was last shuffled, not counting top.
+  // state.lack: what is known about each opponent's hand, in the order of others.
+  // state.known: their actual hands, where the server has them. Never on a phone.
   // The main advice. Tries each legal play in many imaginary rounds, dealing the
   // unseen cards at random each time. A few rounds are mostly luck, so it starts
   // from the rules of thumb and trusts the rounds more as they add up. Returns plays, best first, each with
   // chance (estimated chance of winning the round) and why (plain sentences).
   function advise(state, rounds = 1000) {
-    const { hand, top, color, others } = state;
+    const { hand, top, color, others, seen = [], lack = [], known = [] } = state;
     let plays = suggest(state);
     if (!plays.length) return [];
-    // Only consider calling a colour I hold, if I hold any.
+    // Without everyone's cards, only consider calling a colour I hold, if I hold any.
     const mine = COLORS.filter(c => hand.some(x => x[0] === c));
-    if (mine.length) plays = plays.filter(p => !isWild(p.card) || mine.includes(p.color));
+    if (mine.length && !others.every((_, i) => known[i])) plays = plays.filter(p => !isWild(p.card) || mine.includes(p.color));
     const unseen = fullDeck();
-    for (const c of [...hand, top]) {
+    for (const c of [...hand, top, ...seen, ...known.flatMap(h => h || [])]) {
       const i = unseen.indexOf(c);
       if (i >= 0) unseen.splice(i, 1);
     }
@@ -208,10 +260,12 @@
         running = running.slice().sort((a, b) => b.chance - a.chance).slice(0, Math.max(2, Math.ceil(running.length / 2)));
       }
       const deck = shuffle(unseen.slice(), deal);
-      const dealt = others.map(k => deck.splice(0, k));
+      const dealt = others.map((k, i) => (known[i] ? shuffle(known[i].slice(), deal) : dealTo(deck, k, lack[i])));
+      // Ties go to the first card, so mix the order or a sorted hand would skew it.
+      const mixed = shuffle(hand.slice(), deal);
       const seed = Math.floor(deal() * 1e9);
       for (const p of running) {
-        const g = { hands: [hand.slice(), ...dealt.map(h => h.slice())], deck: deck.slice(), discard: [top], color, turn: 0, dir: 1 };
+        const g = { hands: [mixed.slice(), ...dealt.map(h => h.slice())], deck: deck.slice(), discard: [...seen, top], color, turn: 0, dir: 1 };
         if (finish(g, everyone, random(seed), p) === 0) p.wins++;
         p.tried++;
       }
@@ -223,7 +277,7 @@
       .map(p => ({ card: p.card, color: p.color, chance: p.chance, why: explain(p, state) }));
   }
 
-  const api = { COLORS, COLOR_NAMES, WEIGHTS, isWild, copies, name, fullDeck, canPlay, suggest, quick, advise, finish, random, shuffle };
+  const api = { COLORS, COLOR_NAMES, WEIGHTS, DUEL, lacks, isWild, copies, name, fullDeck, canPlay, suggest, quick, advise, finish, random, shuffle };
   if (typeof module !== 'undefined') module.exports = api;
   else root.CardSense = api;
 })(this);

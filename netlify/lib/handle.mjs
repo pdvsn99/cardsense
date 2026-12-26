@@ -1,6 +1,6 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import { finishedRound } from './history.mjs';
-import { newTable, join, act, view, expired, Oops } from './table.mjs';
+import { newTable, join, act, takeHand, view, expired, Oops } from './table.mjs';
 
 // No letters that look or sound alike.
 const LETTERS = 'ACDEFGHJKMNPQRTUVWXY';
@@ -48,6 +48,13 @@ export async function handle(store, msg, save) {
       } else {
         const me = t.players.findIndex(p => p.token === token);
         if (!token || me < 0) return reply(403, { error: 'You are not in this game any more.' });
+        if (msg.do === 'hand') {
+          if (msg.v !== t.v) return reply(409, { error: 'The table just changed.', game: view(t, token) });
+          const { table, advice } = takeHand(t, me, msg.hand, Number.isFinite(msg.at) ? msg.at : 0);
+          const { modified } = await store.setJSON(code, table, { onlyIfMatch: found.etag });
+          if (modified) return reply(200, { v: t.v, advice });
+          continue;
+        }
         // The phone was looking at an old table, or a lost reply made it send twice.
         if (msg.v !== t.v) return reply(409, { error: 'The table just changed. Check it and tap again.', game: view(t, token) });
         next = act(t, me, msg);

@@ -9,11 +9,11 @@ An UNO assistant. Everyone joins the same game on their own phone, and each phon
 3. Anyone sets the first discard and who goes first.
 4. Each person enters their own 7 cards, then taps what they do on their turn.
 
-The phones share the top discard, whose turn it is, the direction and how many cards each player holds. Your cards stay on your phone until the round ends. Games disappear from use a day after the last tap.
+The phones share the top discard, whose turn it is, the direction and how many cards each player holds. The server also knows each hand, so the advice can use it, but it never sends anyone's cards to another phone. Games disappear from use a day after the last tap.
 
 ## Saved rounds
 
-When a round ends, each phone sends the hands it held, and the round is saved in Supabase: player names, every move, the hands, what the app advised and who won. The website can add rounds but not read them. Rounds are not saved in one-phone mode, or if someone leaves partway through.
+When a round ends, it is saved in Supabase: player names, every move, the hands, what the app advised and who won. The website can add rounds but not read them. Rounds are not saved in one-phone mode, or if someone leaves partway through.
 
 The server needs `ROUND_SECRET` set in Netlify. Only its fingerprint is stored in Supabase.
 
@@ -34,18 +34,13 @@ To run it on a computer: `npm install`, then `npm run dev`.
 
 ## How the advice works
 
-For each card you could play, it deals the cards you can't see at random and plays out up to 1,000 imaginary rounds. It starts from simple rules, such as saving wilds, and the imaginary rounds overrule them as evidence builds up.
+It plays out thousands of imaginary rounds for each card you could play and each colour you could call, and picks what wins most often.
 
-Measured over 6,000 simulated rounds each, against players who play any card that fits and save wilds for last:
+In a shared game the server uses everyone's real cards, so it knows which colour hurts the other players. The phone only gets the suggestion and reasons based on what everyone can see. If the server can't be reached, or on one phone, it falls back on your hand, the cards already played and the colours others had to draw on.
 
-| Players | Advice wins | Even share |
-| --- | --- | --- |
-| 2 | 54.7% (+/- 1.3) | 50% |
-| 4 | 26.3% (+/- 1.1) | 25% |
+Measured at a few hundred mid-game moments, compared with the first version: using everyone's cards made each choice about 4 to 5% more likely to win the round, and 4 to 8% for wilds.
 
-UNO is mostly luck, so the edge is small, especially with more players.
-
-Official rules. It does not cover challenging a wild draw four, and it doesn't yet remember cards played earlier in the round.
+Official rules. It does not cover challenging a wild draw four.
 
 ## Checks
 

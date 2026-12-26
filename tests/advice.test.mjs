@@ -1,0 +1,98 @@
+import test from 'node:test';
+import assert from 'node:assert';
+import E from '../public/engine.js';
+import { newTable, join, act, takeHand, view } from '../netlify/lib/table.mjs';
+import { handle } from '../netlify/lib/handle.mjs';
+import { finishedRound } from '../netlify/lib/history.mjs';
+import { localStore } from '../tools/dev-server.mjs';
+
+const start = () => act(join(newTable('ABCD', 'Ann', 't0'), 'Bo', 't1'), 0, { do: 'start', top: 'r5', color: 'r', turn: 0 });
+const play = (t, me, card, color = card[0]) => act(t, me, { do: 'play', card, color });
+const ANN = ['wW', 'b1', 'b2', 'g1', 'g2', 'y1', 'y2'], BO = ['b3', 'b4', 'b6', 'b7', 'b8', 'g9', 'g8'];
+
+test('calls the colour the other player does not have', () => {
+  const s = { hand: ['wW', 'b1', 'y2'], top: 'r5', color: 'r', others: [2] };
+  assert.equal(E.advise({ ...s, known: [['b3', 'b4']] })[0].color, 'y');
+  assert.equal(E.advise({ ...s, known: [['y3', 'y4']] })[0].color, 'b');
+});
+
+test('the order a hand is listed in does not change a clear choice', () => {
+  const hand = ['wW', 'b1', 'g2', 'y4'], s = { top: 'r5', color: 'r', others: [2], known: [['b3', 'g9']] };
+  for (const h of [hand, hand.slice().reverse(), ['y4', 'g2', 'b1', 'wW']])
+    assert.equal(E.advise({ ...s, hand: h })[0].color, 'y');
+});
+
+test('without their cards, uses the colours they had to draw on', () => {
+  const s = { hand: ['wW', 'b1', 'y2'], top: 'r5', color: 'r', others: [3] };
+  assert.equal(E.advise({ ...s, lack: [{ y: 0, w: 0 }] })[0].color, 'y');
+  assert.equal(E.advise({ ...s, lack: [{ b: 0, w: 0 }] })[0].color, 'b');
+});
+
+test('nothing sent to a phone contains or describes another hand', () => {
+  let t = takeHand(start(), 1, BO).table;
+  const r = takeHand(t, 0, ANN);
+  assert.deepEqual(Object.keys(r.advice).sort(), ['card', 'color', 'why']);
+  const seen = JSON.stringify([view(r.table, 't0'), r.advice]);
+  for (const c of BO) assert(!seen.includes(`"${c}"`), c);
+  // The same reasons must be given whatever the other player holds.
+  const other = takeHand(takeHand(start(), 1, ['r1', 'r2', 'r3', 'r4', 'r6', 'r7', 'r8']).table, 0, ANN);
+  if (other.advice.color === r.advice.color) assert.deepEqual(other.advice.why, r.advice.why);
+});
+
+test('tracks played cards and what a draw gives away', () => {
+  let t = act(start(), 0, { do: 'draw' });
+  assert.deepEqual(t.players[0].lack, { r: 1, w: 1 });
+  t = act(t, 0, { do: 'pass' });
+  assert.deepEqual(t.players[0].lack, { r: 0, w: 0 });
+  t = play(t, 1, 'rD');
+  assert.deepEqual(t.players[0].lack, { r: 2, w: 2 });
+  assert.deepEqual([t.pile, t.deck], [['r5'], 108 - 15 - 3]);
+  t = act({ ...t, deck: 0 }, 1, { do: 'draw' });
+  assert.deepEqual([t.pile, t.deck], [[], 0]);
+  assert.deepEqual(act(t, 0, { do: 'undo' }).pile, ['r5']);
+});
+
+test('a hand must match the count, and playing keeps it in step', () => {
+  const t = start();
+  assert.throws(() => takeHand(t, 0, ['r1']), /does not match/);
+  const u = play(takeHand(t, 0, ANN).table, 0, 'wW', 'y');
+  assert.deepEqual(u.players[0].hand, ANN.slice(1));
+  assert.deepEqual(act(u, 1, { do: 'undo' }).players[0].hand, ANN);
+});
+
+test('an old copy of the page cannot overwrite a newer hand, and is given the new one', () => {
+  let t = takeHand(start(), 0, ANN, 100).table;
+  t = takeHand(t, 0, ['r1', 'r2', 'r3', 'r4', 'r6', 'r7', 'r8'], 50).table;
+  assert.deepEqual(view(t, 't0').hand, ANN);
+  assert.equal(view(t, 't1').hand, null);
+  assert.equal(view(t, 'guess').hand, null);
+  t = play(t, 0, 'wW', 'b');
+  assert.deepEqual(view(t, 't0').hand, ANN.slice(1));
+  assert.deepEqual(view(act(t, 1, { do: 'undo' }), 't0').hand, ANN);
+});
+
+test('a round begun on the old version carries on', () => {
+  const { pile, deck, ...old } = start();
+  old.players = old.players.map(({ name, token, count }) => ({ name, token, count }));
+  delete old.rec.advice;
+  let t = takeHand(old, 0, ANN).table;
+  t = act(play(t, 0, 'wW', 'b'), 1, { do: 'draw' });
+  assert(act(t, 0, { do: 'undo' }));
+  assert(view(t, 't0'));
+});
+
+test('through the server: advice arrives and is kept for the history', async () => {
+  const { store, stop } = await localStore();
+  try {
+    const a = (await handle(store, { do: 'create', name: 'Ann' })).body, code = a.game.code;
+    const b = (await handle(store, { do: 'join', code, name: 'Bo' })).body;
+    let g = (await handle(store, { do: 'start', code, token: a.token, v: b.game.v, top: 'r5', color: 'r', turn: 0 })).body.game;
+    const [x, y] = await Promise.all([handle(store, { do: 'hand', code, token: b.token, v: g.v, hand: BO }), handle(store, { do: 'hand', code, token: a.token, v: g.v, hand: ANN })]);
+    assert.deepEqual([x.status, x.body.advice, y.body.advice.card], [200, null, 'wW']);
+    const v = g.v;
+    g = (await handle(store, { do: 'play', code, token: a.token, v, card: 'wW', color: 'y' })).body.game;
+    await handle(store, { do: 'end', code, token: a.token, v: g.v });
+    const t = (await store.getWithMetadata(code, { type: 'json' })).data;
+    assert.equal(finishedRound(t, a.token, { id: g.id }).turns[0].advice_card, 'wW');
+  } finally { await stop(); }
+});
