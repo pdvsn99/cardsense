@@ -44,6 +44,8 @@ In a shared game it can suggest drawing on purpose when that is clearly better, 
 
 Measured at a few hundred mid-game moments, compared with the first version: using everyone's cards made each choice about 4 to 5% more likely to win the round, and 4 to 8% for wilds.
 
+Tried and dropped: looking ahead with a search tree (Monte Carlo tree search). Over 1,071 two-player deals, each played twice with the sides swapped, it won 50.0% (+/- 1.8) against the current engine and took longer.
+
 Official rules, plus house rules chosen when a round is set up: stacking (+2 on +2, +4 on +4, +4 on +2), everyone passing hands on a 0, picking who to swap hands with on a 7, and drawing until a card fits. A stacked +4 can be played whatever else you hold. When hands are swapped, the server moves the cards already entered, so nobody types them in again. One-phone mode has no house rules. In `turns`, someone taking a stack is a `take`. It does not cover challenging a wild draw four.
 
 ## Updates

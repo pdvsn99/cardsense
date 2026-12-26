@@ -193,11 +193,11 @@ test('a 7 swaps with the person picked, but not on the last card', () => {
 
 test('advice names who to swap with, and gives nothing else away', () => {
   let t = act(dealt({ seven: true }, 3), 2, { do: 'count', count: 1 });
-  t = takeHand(t, 2, ['y3'], 5000).table;
-  const { advice, table } = takeHand(t, 0, HANDS[0], 5000);
+  t = takeHand(t, 2, ['r9'], 5000).table;
+  const { advice, table } = takeHand(t, 0, ['r7', 'y2', 'b1', 'b2', 'g1', 'g2', 'y1'], 5000);
   assert.deepEqual([advice.card, advice.with], ['r7', 2]);
   assert.match(advice.why.join(), /give away 6 cards and get 1 card/);
-  assert(!JSON.stringify([advice, view(table, 't0')]).includes('"y3"'));
+  assert(!JSON.stringify([advice, view(table, 't0')]).includes('"r9"'));
 });
 
 test('draw until a card fits: keep going, then it must be played', () => {
@@ -211,6 +211,14 @@ test('draw until a card fits: keep going, then it must be played', () => {
   assert.throws(() => act(t.table, 0, { do: 'draw' }), /fits, so play it/);
   assert.equal(play(t.table, 0, 'r9').players[0].count, 8);
   assert.throws(() => act(act(withRules({}), 0, { do: 'draw' }), 0, { do: 'draw' }), /already drew/);
+});
+
+test('keeps the card the other player cannot answer, as in a real round', () => {
+  // Blue 1 lets them play red 1, then red +2 to win. Blue 2 does not.
+  const s = { hand: ['y2', 'y7', 'b1', 'b2'], top: 'b0', color: 'b', others: [2], known: [['r1', 'rD']], seen: ['y3', 'yR', 'y4', 'y5', 'g5', 'g1', 'b1', 'b9', 'bS'] };
+  const [best, next] = E.advise(s, 3000);
+  assert.equal(best.card, 'b2');
+  assert(best.chance > next.chance + 0.1);
 });
 
 test('the draw pile count follows draws, corrections and reshuffles', () => {
