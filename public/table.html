@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CardSense table</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700;900&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#151515);--ink:light-dark(#171717,#f5f5f5);--soft:light-dark(#efefef,#2a2a2a);--quiet:light-dark(#595959,#b8b8b8);
+--r:#c9202b;--y:#ffd21f;--g:#177a3b;--b:#1559b7;--w:#171717}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 Rubik,system-ui,sans-serif}
+h1{font-size:20px;font-weight:900;margin:0}h2{font-size:22px;line-height:1.15;margin:0 0 6px}p{margin:0 0 10px}ul{margin:0 0 12px;padding-left:20px}
+button,input[type=text]{font:500 17px/1.2 Rubik,system-ui,sans-serif;min-height:48px;border-radius:10px;padding:8px 18px}
+button{border:0;background:var(--soft);color:var(--ink);cursor:pointer}button:disabled{opacity:.45}
+.main{background:var(--ink);color:var(--bg)}
+button:focus-visible,input:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+input[type=text]{border:2px solid var(--quiet);background:var(--bg);color:var(--ink);width:100%}
+input[type=range]{width:100%;height:44px;accent-color:var(--ink)}
+#cam{text-transform:uppercase;letter-spacing:.15em}
+label{display:block;font-weight:500}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}.between{justify-content:space-between}
+.quiet{color:var(--quiet)}[hidden]{display:none!important}
+#error{background:#171717;color:#fff;padding:12px 24px;margin:0}
+#connect{max-width:520px;margin:auto;padding:24px;display:grid;gap:16px}
+#board{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,4fr);grid-template-areas:"top top" "say view" "hands hands"}
+#top{grid-area:top;background:var(--play,#171717);color:#fff;padding:14px 24px;display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;justify-content:space-between}
+#top.y{color:#171717}#top .big{font-size:clamp(28px,4.4vw,48px);font-weight:900;line-height:1.05}
+#top button{background:#fff;color:#171717}#top [aria-pressed=false]{opacity:.8}
+#say{grid-area:say;padding:20px 24px}#view{grid-area:view;padding:20px 24px 20px 0}
+#say h2{font-size:clamp(26px,3.4vw,38px);font-weight:900}
+.best{display:flex;gap:22px;align-items:flex-start}
+.ask{background:var(--ink);color:var(--bg);border-radius:14px;padding:18px 20px;margin-bottom:16px}
+.ask .row{margin:0}.ask button{background:var(--bg);color:var(--ink);min-width:110px;min-height:56px}.ask button.no{background:none;color:inherit;border:2px solid currentColor}
+.note{background:var(--soft);border-radius:12px;padding:12px 16px;margin-bottom:12px}.note button{background:var(--bg)}
+#stage{position:relative;background:#222;border-radius:12px;overflow:hidden;min-height:120px;margin:0 auto 8px;width:min(100%,calc(56vh * var(--r2,.75)))}
+#stage video,#stage canvas{display:block;width:100%;height:auto}#stage canvas{position:absolute;inset:0;height:100%}#stage.drawn canvas{position:static;height:auto}
+#hands{grid-area:hands;display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:0 24px 24px}
+.hand{background:var(--soft);border-radius:14px;padding:14px 16px}.hand.now{box-shadow:0 0 0 4px var(--ink)}
+.cards{display:flex;flex-wrap:wrap;gap:8px}
+.card{--s:48px;display:inline-grid;place-items:center;width:var(--s);height:calc(var(--s)*1.5);min-height:0;padding:0;flex:none;border-radius:calc(var(--s)*.14);border:calc(var(--s)*.07) solid #fff;box-shadow:0 0 0 1px #0004;color:#fff;font:900 calc(var(--s)*.54)/1 Rubik,system-ui,sans-serif}
+.card.large{--s:clamp(84px,10vw,120px)}
+.card.wild{font-size:calc(var(--s)*.3)}.card.pick{outline:4px solid var(--ink);outline-offset:2px}
+.card.add{background:none;border:2px dashed var(--quiet);color:var(--ink);box-shadow:none}
+.r{background:var(--r)}.y{background:var(--y);color:#171717}.g{background:var(--g)}.b{background:var(--b)}
+.w{background:conic-gradient(var(--y) 25%,var(--g) 0 50%,var(--b) 0 75%,var(--r) 0);text-shadow:0 0 4px #000,0 0 4px #000}
+.ask button.r,.ask button.g,.ask button.b{color:#fff}.ask button.r{background:var(--r)}.ask button.y{background:var(--y);color:#171717}.ask button.g{background:var(--g)}.ask button.b{background:var(--b)}
+.ask button.pick{outline:4px solid var(--bg);outline-offset:2px}
+dialog{border:0;border-radius:16px;background:var(--bg);color:var(--ink);padding:20px;width:min(760px,calc(100vw - 24px));max-height:92vh;overflow:auto}dialog::backdrop{background:#000a}
+#keys{display:grid;gap:8px}#keys>div{display:flex;flex-wrap:wrap;gap:6px}
+[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+@media(max-width:900px){#board{grid-template-columns:minmax(0,1fr);grid-template-areas:"top" "say" "hands" "view"}#view{padding:0 24px 24px}}
+@media(max-width:560px){#hands{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<p id="error" role="alert" hidden></p>
+<form id="connect">
+<h1>CardSense table</h1>
+<p>This screen sits between two players. It shows whose turn it is, the best move and both hands, so only use it when everyone can see all the cards.</p>
+<p><b>First:</b> on the phone above the table, open CardSense, tap <b>This is the camera phone</b> and start the camera. It shows a code.</p>
+<div><label for="n0">First player</label><input type="text" id="n0" maxlength="16" autocomplete="off"></div>
+<div><label for="n1">Second player</label><input type="text" id="n1" maxlength="16" autocomplete="off"></div>
+<div><label for="cam">Camera code</label><input type="text" id="cam" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false"></div>
+<button class="main" id="go">Connect</button>
+<p class="quiet">When a round ends, it is saved with both names, all the cards, and what the camera got right or wrong. Pictures are never saved.</p>
+</form>
+<main id="board" hidden>
+<header id="top"></header>
+<section id="say" aria-live="polite"></section>
+<section id="view"><div id="stage"><video id="video" playsinline muted autoplay></video><canvas id="marks"></canvas></div>
+<p id="link" class="quiet"></p>
+<div id="lines"><div class="row"><button data-do="axis">Players sit top and bottom</button><button data-do="flip">Swap the names over</button></div>
+<label for="a">First line</label><input type="range" id="a" min="5" max="95"><label for="b">Second line</label><input type="range" id="b" min="5" max="95"></div></section>
+<section id="hands"></section>
+</main>
+<dialog id="pop"></dialog>
+<script src="engine.js"></script>
+<script src="watcher.js"></script>
+<script src="lines.js"></script>
+<script src="link.js"></script>
+<script src="table.js"></script>
+</body>
+</html>

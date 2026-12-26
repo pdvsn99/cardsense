@@ -217,7 +217,8 @@ function drawHome() {
     `<section class="stack">${nameBox}
       <div><h2>Start a game</h2><p class="quiet">You get a code to share.</p><button class="main gap" data-do="create" ${busy ? 'disabled' : ''}>Start a game</button></div>
       <div><h2>Join a game</h2><label for="codebox" class="quiet">The four-letter code on the other phone</label><div class="row"><input id="codebox" maxlength="4" autocapitalize="characters" autocomplete="off" spellcheck="false"><button class="main" data-do="join" ${busy ? 'disabled' : ''}>Join game</button></div></div>
-      <div><h2>Only one phone?</h2><p class="quiet">Get advice for your own hand and enter everything yourself.</p><button class="gap" data-do="solo">Use one phone</button></div></section>`];
+      <div><h2>Only one phone?</h2><p class="quiet">Get advice for your own hand and enter everything yourself.</p><button class="gap" data-do="solo">Use one phone</button></div>
+      <div><h2>Play with a camera</h2><p class="quiet">For two players with their cards face up. A phone above the table reads the cards, and a tablet between you shows the best move.</p><p class="gap"><a href="camera.html">This is the camera phone</a></p><p class="gap"><a href="table.html">This is the shared tablet</a></p></div></section>`];
 }
 
 const SAVED = '<p class="quiet gap">The app uses everyone\'s cards to work out its advice, but never shows yours to anyone else. When a round ends, it is saved with player names and everyone\'s cards.</p>';

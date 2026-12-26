@@ -13,9 +13,11 @@ The phones share the top discard, whose turn it is, the direction and how many c
 
 ## Saved rounds
 
-When a round ends, it is saved in Supabase: player names, every move, the hands, what the app advised and who won. The website can add rounds but not read them. Rounds are not saved in one-phone mode, or if someone leaves partway through.
+When a round ends, it is saved in Supabase: player names, every move, the hands, what the app advised and who won. With a camera, it also saves each thing the camera noticed, whether the players agreed, and what it really was (`camera_guesses`); never pictures. The website can add rounds but not read them. Rounds are not saved in one-phone mode, or if someone leaves partway through.
 
 The server needs `ROUND_SECRET` set in Netlify. Only its fingerprint is stored in Supabase.
+
+The table screen says whose turn it is, with a joke from `public/lines.js` that fits the game. It uses the device's own voice. For a nicer one, set `ELEVENLABS_API_KEY` in Netlify, and `ELEVENLABS_VOICE` to a voice ID to choose another voice. Player names are then sent to ElevenLabs. Each sentence is made once and kept (`netlify/lib/voice.mjs`). After changing either setting, publish the site again for it to take effect.
 
 To run it on a computer: `npm install`, then `npm run dev`.
 
@@ -25,7 +27,8 @@ To run it on a computer: `npm install`, then `npm run dev`.
 | --- | --- | --- |
 | Advice engine (`public/engine.js`) | Picks the best card | Working |
 | Screens (`public/index.html`, `public/app.js`) | Where you join a game, tap in cards and read the advice | Working |
-| Card recognition | A phone camera names the cards it sees | Not started |
+| Card recognition (`public/reader.js`, `public/camera.html`) | A phone camera names the cards it sees | Being tried out |
+| Table screen (`public/table.html`) | A shared tablet follows the camera and suggests the best move | Being tried out |
 | Phone stand | 3D printed holder facing a player's hand | Not started |
 | Pile stand | Taller holder so a spare phone looks down at the piles | Not started |
 | Shared table (`netlify/`) | Keeps every phone in a game in step, without anyone's hand | Working |
@@ -57,3 +60,11 @@ Phones reload themselves when the site changes, at a quiet moment. After changin
     npm test
     node tools/simulate.js
     node tools/simulate.js --tune
+
+## Reading cards with a camera (in progress)
+
+`camera.html` reads the cards. Open it on the phone above the table and start the camera, then open it on another screen and type the code. The phone reads the cards itself with `public/reader.js` (colour areas, tilted ovals, and comparing symbols with `public/symbols.js`; no AI service). The picture goes straight from the phone to the watching screen. The server only keeps the card names and places, and passes on the two devices' connection details (`netlify/lib/camera.mjs`).
+
+`table.html` is the shared screen for two players with their cards face up, one hand on each side of the picture and the discard pile in the middle. `public/watcher.js` compares several readings in a row with the game and suggests what happened (played, drew, picked up), and the players confirm with a tap. It holds both players' places in an ordinary game, so rules, advice, undo and saving use the same server code. It also says whose turn it is out loud.
+
+Not done yet: hiding the hands from each other, and cards that partly cover one another.
