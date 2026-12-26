@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto';
 import lines from '../../public/lines.js';
 
-const VOICE = '6WwXjDDEMyNmFG95zycZ';   // Eldrin, a British voice from the ElevenLabs library
+const VOICE = 'OiqPATYRLTttqAuBZCFK';   // Stacey Black, made in this project's own ElevenLabs account
 const MOST = 150;                       // new sentences a day, in case something goes wrong
 const no = (status, error) => ({ status, error });
 
