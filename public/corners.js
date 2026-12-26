@@ -12,7 +12,7 @@
   const N = 24, TURNS = [-12, -8, -4, 0, 4, 8, 12].map((d) => d * Math.PI / 180), MOST = 400;
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), middle = (v) => [...v].sort((p, q) => p - q)[v.length >> 1];
 
-  // How white and how dark each pixel is, compared with the white nearby, so warm,
+  // How white each pixel is, compared with the white nearby, so warm,
   // dim or uneven light doesn't matter.
   function prepare(img) {
     const { width: w, height: h, data } = img, k = data.length / (w * h), n = w * h, least = (p) => Math.min(data[p], data[p + 1], data[p + 2]);
@@ -43,16 +43,16 @@
       for (let y = Math.max(0, Y - 1); y <= Math.min(th - 1, Y + 1); y++) for (let x = Math.max(0, X - 1); x <= Math.min(tw - 1, X + 1); x++) b = Math.max(b, tile[y * tw + x]);
       return b;
     });
-    const white = new Float32Array(n), dark = new Uint8Array(n);
+    const white = new Float32Array(n);
     for (let y = 0; y < h; y++) {
       const fy = clamp(y / T - 0.5, 0, th - 1), Y = Math.min(th - 1, fy | 0), Y1 = Math.min(th - 1, Y + 1), b = fy - Y;
       for (let x = 0; x < w; x++) {
         const fx = clamp(x / T - 0.5, 0, tw - 1), X = Math.min(tw - 1, fx | 0), X1 = Math.min(tw - 1, X + 1), a = fx - X, i = y * w + x;
         const near = (wide[Y * tw + X] * (1 - a) + wide[Y * tw + X1] * a) * (1 - b) + (wide[Y1 * tw + X] * (1 - a) + wide[Y1 * tw + X1] * a) * b;
-        white[i] = pale[i] / near; dark[i] = Math.max(rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]) < 0.36 * near ? 1 : 0;
+        white[i] = pale[i] / near;
       }
     }
-    return { w, h, rgb, white, dark };
+    return { w, h, rgb, white };
   }
 
   // Joined-up white areas. all[id] is the area a pixel of ids belongs to.
@@ -95,21 +95,26 @@
     return best;
   }
   function hueOf(r, g, b) {
-    const m = Math.max(r, g, b), d = m - Math.min(r, g, b) || 1, u = m === r ? ((g - b) / d) * 60 : m === g ? 120 + ((b - r) / d) * 60 : 240 + ((r - g) / d) * 60;
+    const m = Math.max(r, g, b), d = m - Math.min(r, g, b) || 1e-6, u = m === r ? ((g - b) / d) * 60 : m === g ? 120 + ((b - r) / d) * 60 : 240 + ((r - g) / d) * 60;
     return u > 320 ? u - 360 : u < -40 ? u + 360 : u; // so reds sit either side of 0
   }
   const colour = (u) => (u < 28 ? 'r' : u < 62 ? 'y' : u < 165 ? 'g' : 'b');
 
-  function find(img, most = 0.06) {
-    const P = prepare(img), { w, h, rgb, white, dark } = P, mask = white.map((v) => (v > 0.6 ? 1 : 0));
+  function find(img, most = 0.09) {
+    const P = prepare(img), { w, h, rgb, white } = P, mask = white.map((v) => (v > 0.6 ? 1 : 0));
     const { ids, all } = areas(mask, w, h), lo = w * 0.006, hi = w * most;
     let c = all.filter((q) => q && q.y1 - q.y0 < hi && q.x1 - q.x0 < hi * 1.3 && q.n > lo * lo * 0.25);
     c = c.sort((p, q) => q.n - p.n).slice(0, MOST).map((q) => ({ ...q, parts: [q.id] }));
     for (let i = 0; i < c.length; i++) for (let j = i + 1; j < c.length; j++) {
-      const a = c[i], b = c[j], s = Math.max(a.y1 - a.y0, b.y1 - b.y0, a.x1 - a.x0, b.x1 - b.x0);
-      if (Math.max(a.x0, b.x0) - Math.min(a.x1, b.x1) >= s * 0.2 || Math.max(a.y0, b.y0) - Math.min(a.y1, b.y1) >= s * 0.2) continue;
+      const a = c[i], b = c[j], long = (q) => Math.max(q.y1 - q.y0, q.x1 - q.x0) + 1;
+      // Close for their size, side by side or one above the other, and not making something
+      // much longer. Otherwise a bit of the oval line gets joined to the symbol next to it.
+      const shared = (from, to) => (Math.min(a[to], b[to]) - Math.max(a[from], b[from]) + 1) / (Math.min(a[to] - a[from], b[to] - b[from]) + 1);
+      if (Math.max(shared('x0', 'x1'), shared('y0', 'y1')) < 0.4) continue;
+      const gap = Math.min(long(a), long(b)) * 0.25 + 1;
+      if (Math.max(a.x0, b.x0) - Math.min(a.x1, b.x1) >= gap || Math.max(a.y0, b.y0) - Math.min(a.y1, b.y1) >= gap) continue;
       const m = { x0: Math.min(a.x0, b.x0), x1: Math.max(a.x1, b.x1), y0: Math.min(a.y0, b.y0), y1: Math.max(a.y1, b.y1), parts: [...a.parts, ...b.parts] };
-      if (m.y1 - m.y0 >= hi || m.x1 - m.x0 >= hi * 1.4) continue;
+      if (m.y1 - m.y0 >= hi || m.x1 - m.x0 >= hi * 1.4 || long(m) > 2.1 * Math.max(long(a), long(b))) continue;
       c[i] = m; c.splice(j, 1); j = i; // look again, as the joined shape reaches further
     }
     const out = [];
@@ -131,11 +136,19 @@
       };
       const left = border(-1, 0), up = border(0, -1);
       if (left > 0.46 || up > 0.42 || up < 0.08) continue;
+      // This card's own white, from its border. A screen or a window elsewhere in the
+      // picture can be a very different white.
+      const edge = [[], [], []];
+      for (let t = 0; t < s; t += 2) for (let d = 1; d < s * 0.2; d += 2) for (const [X, Y] of [[b.x0 - left * s - d, b.y0 + t], [b.x0 + t * 0.7, b.y0 - up * s - d]]) {
+        const i = Math.round(Y) * w + Math.round(X);
+        if (X >= 1 && Y >= 1 && mask[i]) for (let j = 0; j < 3; j++) edge[j].push(rgb[i * 3 + j]);
+      }
+      const own = edge.map((v) => Math.max(20, middle(v) || 225));
       const hues = []; let ink = 0, n = 0;
       for (let y = Math.max(0, Math.round(b.y0 - up * s * 0.7)); y < Math.min(h, b.y1 + s * 0.45); y += 2) for (let x = Math.max(0, Math.round(b.x0 - left * s * 0.7)); x < Math.min(w, b.x1 + s * 0.13); x += 2) {
-        const i = y * w + x, r = rgb[i * 3], g = rgb[i * 3 + 1], u = rgb[i * 3 + 2], m = Math.max(r, g, u);
+        const i = y * w + x, r = rgb[i * 3] / own[0], g = rgb[i * 3 + 1] / own[1], u = rgb[i * 3 + 2] / own[2], m = Math.max(r, g, u);
         n++;
-        if (dark[i]) ink++; else if (white[i] < 0.5 && m - Math.min(r, g, u) > 0.45 * m) hues.push(hueOf(r, g, u));
+        if (m < 0.33) ink++; else if (white[i] < 0.5 && m - Math.min(r, g, u) > 0.45 * m) hues.push(hueOf(r, g, u));
       }
       out.push({ ...b, x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2, ink: ink / n, tint: hues.length / n, kinds: 'rygb'.split('').filter((k) => hues.filter((u) => colour(u) === k).length > n * 0.02).length, hue: middle(hues) });
     }
@@ -174,6 +187,19 @@
     return out.map((row) => row.sort((p, q) => p.x - q.x));
   }
 
-  const api = { read, rows, find, grid, alike, N };
+  // Reads a picture that may be on its side. look(turn) gives it turned clockwise by that
+  // many quarters. A symbol only counts with a border to its left and above, so the right
+  // way up is the one that names the most cards.
+  function upright(look, known, turn = 0, search = true) {
+    const named = (list) => list.filter((c) => c.card).length;
+    let best = { turn, cards: read(look(turn), known) };
+    if (search) for (let t = 1; t < 4; t++) {
+      const next = (turn + t) % 4, cards = read(look(next), known);
+      if (named(cards) > named(best.cards)) best = { turn: next, cards };
+    }
+    return best;
+  }
+
+  const api = { read, rows, upright, find, grid, alike, N };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.CardCorners = api;
 })(typeof self !== 'undefined' ? self : this);

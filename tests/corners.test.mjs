@@ -40,3 +40,18 @@ test('a covered corner is never given a name, and an empty table has no cards', 
   for (const card of names(draw([['r8', 'g2', 'b6', 'y4', 'r9']], { step: 48 })).join(' ').split(' ').slice(0, -1)) assert.match(card, /^([rygbw]\?)?$/);
   assert.deepEqual(names(draw([])), []);
 });
+
+test('cards on their side are turned the right way up', () => {
+  const hand = [['r3', 'y1', 'g2', 'b9', 'wW']], img = draw(hand), w = img.width, h = img.height;
+  // The same picture turned clockwise by some quarters.
+  const spin = (t) => {
+    const W = t % 2 ? h : w, H = t % 2 ? w : h, data = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const [X, Y] = [[x, y], [h - 1 - y, x], [w - 1 - x, h - 1 - y], [y, w - 1 - x]][t]; for (let j = 0; j < 4; j++) data[(Y * W + X) * 4 + j] = img.data[(y * w + x) * 4 + j]; }
+    return { width: W, height: H, data };
+  };
+  for (const lying of [0, 1, 2, 3]) {
+    const got = corners.upright((t) => spin((lying + t) % 4), known);
+    assert.equal((lying + got.turn) % 4, 0);
+    assert.deepEqual(corners.rows(got.cards)[0].map((c) => c.card), hand[0]);
+  }
+});

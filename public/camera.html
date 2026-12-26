@@ -22,7 +22,7 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--ink);outline-of
 label{display:block;font-weight:500;margin-bottom:4px}
 #stage{position:relative;background:#222;border-radius:12px;overflow:hidden;margin-bottom:12px;min-height:120px}
 #stage video,#stage canvas{display:block;width:100%;height:auto}#stage canvas{position:absolute;inset:0;height:100%}
-#stage.drawn canvas{position:static;height:auto}
+#stage.drawn canvas,#stage.painted canvas{position:static;height:auto}#stage.painted video{position:absolute;inset:0;height:100%}#stage.painted canvas{position:relative}
 @media(min-width:960px){#live{display:grid;grid-template-columns:auto minmax(280px,1fr);gap:0 24px;align-items:start}main{max-width:none}
 #stage{width:min(calc(100vw - 340px),calc((100vh - 90px) * var(--r,1.33)));margin:0}}
 #code{font-weight:900;font-size:24px;letter-spacing:.12em}

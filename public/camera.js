@@ -13,14 +13,14 @@
   // ---- Showing what was read, on either device ----
   function show(next) {
     seen = next;
-    CameraLink.draw({ stage: $('stage'), video, marks }, seen);
+    CameraLink.draw({ stage: $('stage'), video, marks, frame: filming ? frame : null }, seen);
     const n = seen.cards.length, odd = seen.cards.filter((c) => !c.card).length;
     const size = seen.cards.map((c) => c.size).sort((a, b) => a - b)[n >> 1] || 0;
     const note = !n ? (seen.held ? 'No cards found. The top left corner of each card has to show.' : 'No cards found. Point the camera straight down at some cards.')
       : `${n} card${n > 1 ? 's' : ''} found${odd ? `, ${odd} not named` : ''}. ` + (size < TINY ? 'Too far away: move the camera closer.' : size < SMALL ? 'A little far away: move the camera closer if cards are missed.' : 'Good distance.');
     if ($('note').textContent !== note) $('note').textContent = note;
     // In a holder, list the cards the way they stand, row by row. Otherwise by colour.
-    const order = 'rygbw', lists = seen.held ? CardCorners.rows(seen.cards) : [[...seen.cards].sort((a, b) => order.indexOf(a.color) - order.indexOf(b.color) || name(a).localeCompare(name(b)))];
+    const order = 'rygbw', lists = seen.held ? Object.values(seen.cards.reduce((t, c) => { (t[c.row] ??= []).push(c); return t; }, {})) : [[...seen.cards].sort((a, b) => order.indexOf(a.color) - order.indexOf(b.color) || name(a).localeCompare(name(b)))];
     $('cards').replaceChildren(...lists.map((list) => { const ul = document.createElement('ul'); ul.append(...list.map((c) => { const li = document.createElement('li'); li.className = c.color; li.textContent = name(c); return li; })); return ul; }));
   }
 
@@ -67,7 +67,7 @@
   // then, and goes back to full speed for a few seconds as soon as something does.
   const small = document.createElement('canvas'), glance = small.getContext('2d', { willReadFrequently: true });
   small.width = small.height = 160;
-  let still = null, movedAt = 0, readAt = 0;
+  let still = null, movedAt = 0, readAt = 0, turn = 0, triedAt = 0;
   function needsReading() {
     glance.drawImage(video, 0, 0, 160, 160);
     const now = glance.getImageData(0, 0, 160, 160).data;
@@ -82,6 +82,25 @@
   $('dark').onclick = () => dark(false);
   $('dim').onclick = () => dark(true);
 
+  // Cards in a holder, whichever way up the phone is. Places are given in the picture as it
+  // came from the camera, and rows as the player sees them.
+  const side = document.createElement('canvas'), flat = side.getContext('2d', { willReadFrequently: true });
+  function turned(t) {
+    const w = frame.width, h = frame.height;
+    side.width = t % 2 ? h : w; side.height = t % 2 ? w : h;
+    flat.translate(side.width / 2, side.height / 2); flat.rotate(t * Math.PI / 2); flat.drawImage(frame, -w / 2, -h / 2);
+    return flat.getImageData(0, 0, side.width, side.height);
+  }
+  let few = true;
+  function readHeld() {
+    // Trying all four ways is slow, so only do it when hardly anything can be read.
+    const search = few && Date.now() - triedAt > 3000, got = CardCorners.upright(turned, CornerSymbols, turn, search);
+    if (search) triedAt = Date.now();
+    turn = got.turn; few = got.cards.filter((c) => c.card).length < 3;
+    const w = frame.width, h = frame.height, back = (c) => [[c.x, c.y], [c.y, h - c.x], [w - c.x, h - c.y], [w - c.y, c.x]][turn];
+    return CardCorners.rows(got.cards).flatMap((list, row) => list.map((c) => { const [x, y] = back(c); return { ...c, x, y, row }; }));
+  }
+
   async function readLoop() {
     for (;; await wait(200)) {
       const w = video.videoWidth, h = video.videoHeight;
@@ -90,10 +109,9 @@
       const k = Math.min(1, 1920 / Math.max(w, h));
       frame.width = Math.round(w * k); frame.height = Math.round(h * k);
       look.drawImage(video, 0, 0, frame.width, frame.height);
-      const picture = look.getImageData(0, 0, frame.width, frame.height);
-      raw = held ? CardCorners.read(picture, CornerSymbols) : CardReader.read(picture, known, { smallest: 60 });
+      raw = held ? readHeld() : CardReader.read(look.getImageData(0, 0, frame.width, frame.height), known, { smallest: 60 });
       const at = Date.now();
-      const next = { ...(held && { held }), w: frame.width, h: frame.height, at, cards: raw.map((c) => ({ card: c.card, color: c.color || 'w', x: Math.round(c.x), y: Math.round(c.y), size: Math.round(c.size), like: +c.score.toFixed(2), lead: +c.sure.toFixed(2) })) };
+      const next = { ...(held && { held, turn }), w: frame.width, h: frame.height, at, cards: raw.map((c) => ({ card: c.card, color: c.color || 'w', x: Math.round(c.x), y: Math.round(c.y), size: Math.round(c.size), like: +c.score.toFixed(2), lead: +c.sure.toFixed(2), ...(held && { row: c.row }) })) };
       if ($('dark').hidden) show(next); else seen = next;
       if (pipe?.readyState === 'open' && pipe.bufferedAmount < 1e5) pipe.send(JSON.stringify(seen));
     }
@@ -141,7 +159,7 @@
 
   $('how').onclick = (e) => {
     const b = e.target.closest('button'); if (!b) return;
-    held = !!b.dataset.held; readAt = movedAt = 0; still = null;
+    held = !!b.dataset.held; readAt = movedAt = triedAt = turn = 0; few = true; still = null;
     for (const x of $('how').children) x.setAttribute('aria-pressed', x === b);
     // Teaching is about the big middle symbols, which a holder hides.
     $('teach').hidden = held; $('lesson').hidden = true;
