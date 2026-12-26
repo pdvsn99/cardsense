@@ -104,23 +104,32 @@ test('the version matches the files, so phones know when to update', () => {
   assert.equal(view(start(), 't0').app, E.VERSION);
 });
 
-test('after drawing on purpose, only the drawn card or passing is suggested', () => {
+test('after drawing by choice, only the drawn card is suggested', () => {
   let t = takeHand(takeHand(start(), 1, BO).table, 0, ['r1', 'r2', 'g1', 'g2', 'y1', 'y2', 'b1'], 1).table;
   t = act(t, 0, { do: 'draw' });
-  assert.deepEqual(t.players[0].lack, {}, 'a draw on purpose gives nothing away');
-  for (const [drew, options] of [['r9', ['r9', null]], ['g7', [undefined]]]) {
-    const r = takeHand(t, 0, ['r1', 'r2', 'g1', 'g2', 'y1', 'y2', 'b1', drew], 2, true);
-    assert(options.includes(r.advice?.card), JSON.stringify(r.advice));
+  assert.deepEqual(t.players[0].lack, {}, 'a draw by choice gives nothing away');
+  for (const drew of ['r9', 'g7']) {
+    const r = takeHand(t, 0, ['r1', 'r2', 'g1', 'g2', 'y1', 'y2', 'b1', drew], 2);
+    assert.equal(r.advice?.card, drew === 'r9' ? drew : undefined);
     assert.equal(view(r.table, 't0').drawn, drew);
     assert.equal(view(r.table, 't1').drawn, null);
   }
 });
 
-test('holding back is only offered to phones that can show it', () => {
-  const s = { hand: ['r1', 'wF', 'wW'], top: 'r5', color: 'r', others: [7], known: [BO] };
-  assert(E.advise(s).every(p => p.card && !p.move));
-  assert.equal(E.advise({ ...s, moves: true }).filter(p => p.move === 'draw').length, 1);
-  assert(!E.advise({ ...s, hand: ['r1'], moves: true }).some(p => p.move));
+test('never says to draw when a card fits, as it did in a real round', () => {
+  const s = { hand: ['r3', 'r3', 'rS', 'y6', 'y6', 'gD', 'wF', 'wF'], top: 'g4', color: 'g', others: [6], known: [['r0', 'r2', 'r7', 'r9', 'y9', 'wF']] };
+  assert.deepEqual(E.advise(s, 3000).map(p => p.card), ['gD']);
+});
+
+test('the draw pile count follows draws, corrections and reshuffles', () => {
+  let t = start();
+  assert.equal(view(t, 't0').deck, 93);
+  t = act(t, 0, { do: 'draw' });
+  assert.equal(view(t, 't1').deck, 92);
+  t = act(t, 0, { do: 'count', count: 10 });
+  assert.equal(view(t, 't1').deck, 90);
+  t = act({ ...t, deck: 0, pile: ['r1', 'r2', 'r3'], drew: false }, 0, { do: 'draw' });
+  assert.deepEqual([view(t, 't1').seen, view(t, 't1').deck], [[], 89 + 0]);
 });
 
 test('says whose cards are missing, and uses the ones it has', () => {

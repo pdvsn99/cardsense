@@ -4,7 +4,7 @@
 (function (root) {
   // Phones compare this with the server's copy and reload themselves when it differs.
   // It is a fingerprint of the files in public. Run  npm run stamp  after changing them.
-  const VERSION = '6c7ed7e9';
+  const VERSION = '571e696f';
   const COLORS = ['r', 'y', 'g', 'b'];
   const COLOR_NAMES = { r: 'red', y: 'yellow', g: 'green', b: 'blue' };
   const VALUE_NAMES = { S: 'skip', R: 'reverse', D: 'draw two' };
@@ -142,9 +142,7 @@
   }
 
   // Only uses what everyone can see, so it never gives away someone's cards.
-  function explain({ move, card, color: c }, { hand, others, seen = [] }) {
-    if (move === 'draw') return ['You could play a card, but drawing did better when the app played out the round.', 'If the card you draw fits, you may still play it.'];
-    if (move === 'pass') return ['You could play the card you drew, but keeping it did better when the app played out the round.'];
+  function explain({ card, color: c }, { hand, others, seen = [] }) {
     const next = others[0], prev = others[others.length - 1], heads = others.length === 1;
     const rest = hand.slice();
     rest.splice(rest.indexOf(card), 1);
@@ -214,7 +212,6 @@
   // Plays a round to the end and returns the winner's seat, or -1 if it stalls.
   // g: { hands, deck, discard, color, turn, dir }, changed as it goes.
   // players: one function per seat, (state, rnd) => { card, color } or nothing to draw.
-  // { move: 'draw' } draws on purpose, and { move: 'pass' } keeps the card just drawn.
   // first: a play the current seat is made to start with.
   // g.lack: optional, one entry per seat. If given, it is kept up to date.
   function finish(g, players, rnd, first) {
@@ -242,10 +239,10 @@
       }
       let play = first || players[g.turn](state, rnd);
       first = null;
-      // Nothing to play, or drawing on purpose. Only the drawn card may be played now.
+      // Nothing to play, so draw one. Only the drawn card may be played now.
       let drew = false;
-      if (!play || play.move === 'draw') {
-        const lack = !play && g.lack?.[g.turn];
+      if (!play) {
+        const lack = g.lack?.[g.turn];
         if (lack) lacks.pass(lack, g.color);
         state.only = draw(g.turn, 1);
         drew = true;
@@ -253,7 +250,7 @@
         if (lack && !play) lacks.pass(lack, g.color);
       }
       let step = 1;
-      if (play?.card) {
+      if (play) {
         if (!canPlay(play.card, hand, top, g.color)) throw new Error('illegal play ' + play.card);
         hand.splice(hand.indexOf(play.card), 1);
         discard.push(play.card);
@@ -275,8 +272,9 @@
   // state.lack: what is known about each opponent's hand, in the order of others.
   // state.known: their actual hands, where the server has them. Never on a phone.
   //   A hand can be short, if they still have to enter cards they picked up.
-  // state.only: the card I just drew, if I did. state.moves: also consider drawing
-  //   on purpose, or keeping the card I drew. Those come back with move and no card.
+  // state.only: the card I just drew, if I did.
+  // It never suggests drawing on purpose. That wins more against people who don't do
+  // it, but when everyone follows the advice nobody gains and rounds drag on.
   // The main advice. Tries each legal play in many imaginary rounds, dealing the
   // unseen cards at random each time. A few rounds are mostly luck, so it starts
   // from the rules of thumb and trusts the rounds more as they add up. Returns plays, best first, each with
@@ -289,7 +287,6 @@
     const mine = COLORS.filter(c => hand.some(x => x[0] === c));
     const open = others.every((_, i) => known[i]);
     if (mine.length && !open) plays = plays.filter(p => !isWild(p.card) || mine.includes(p.color));
-    if (state.moves && hand.length > 1) plays.push({ move: state.only ? 'pass' : 'draw', card: null, color: null, score: plays[0].score });
     const unseen = fullDeck();
     for (const c of [...hand, top, ...seen, ...known.flatMap(h => h || [])]) {
       const i = unseen.indexOf(c);
@@ -301,9 +298,6 @@
     let running = plays;
     const TRUST = 600;        // rounds needed before they outweigh the rules
     const PER_POINT = 0.005;  // one rule point is worth about half a percent
-    // How much better holding back must look. At 0.02 it wins more, but when everyone
-    // follows the advice, rounds take twice as long. At 0.06 they stay near normal.
-    const EDGE = 0.06;
     const average = f => plays.reduce((t, p) => t + f(p), 0) / plays.length;
     const estimate = () => {
       const mean = average(p => p.wins / p.tried), middle = average(p => p.score);
@@ -333,9 +327,7 @@
     if (hand.length === 1) return [{ card: plays[0].card, color: plays[0].color, chance: 1, why: explain(plays[0], state) }];
     estimate();
     plays.sort((a, b) => b.chance - a.chance);
-    // Holding back is an odd thing to be told, so only say it when it is clearly better.
-    if (plays[0].move && plays[0].chance < plays[1].chance + EDGE) [plays[0], plays[1]] = [plays[1], plays[0]];
-    return plays.map(p => ({ ...(p.move && { move: p.move }), card: p.card, color: p.color, chance: p.chance, why: explain(p, state) }));
+    return plays.map(p => ({ card: p.card, color: p.color, chance: p.chance, why: explain(p, state) }));
   }
 
   const api = { VERSION, COLORS, COLOR_NAMES, WEIGHTS, DUEL, lacks, isWild, copies, name, fullDeck, canPlay, suggest, quick, sharp, OPEN, advise, finish, random, shuffle };

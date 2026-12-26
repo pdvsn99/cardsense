@@ -40,7 +40,7 @@ In a shared game the server uses everyone's real cards, so it knows which colour
 
 If someone still has cards to enter, it guesses only the missing ones, and the phone says the advice is weaker.
 
-In a shared game it can also suggest drawing on purpose, or keeping the card you drew, when that is clearly better. In `turns`, those have an `advice_chance` but no `advice_card`.
+It never suggests drawing on purpose. That wins more against people who don't do it, but when everyone follows the advice nobody gains and rounds drag on. A round saved on 26 December 2026 has some of those suggestions: an `advice_chance` with no `advice_card`.
 
 Measured at a few hundred mid-game moments, compared with the first version: using everyone's cards made each choice about 4 to 5% more likely to win the round, and 4 to 8% for wilds.
 

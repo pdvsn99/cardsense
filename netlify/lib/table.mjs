@@ -163,8 +163,7 @@ export function act(table, me, msg) {
 // If it is that player's turn, also works out their advice from everyone's cards.
 // Returns { table, advice }. The version stays the same: nothing visible changed.
 // at: when the phone changed it, so an older copy of the page can't overwrite a newer hand.
-// moves: whether this phone can show advice to draw on purpose.
-export function takeHand(table, me, hand, at = 0, moves = false) {
+export function takeHand(table, me, hand, at = 0) {
   const t = structuredClone(table), mine = t.players[me], n = t.players.length;
   must(t.status === 'playing', 'No round is being played.');
   must(Array.isArray(hand) && hand.length === mine.count && hand.every(c => CARDS.has(c)), 'Your hand does not match the table yet.');
@@ -172,11 +171,11 @@ export function takeHand(table, me, hand, at = 0, moves = false) {
   if (t.turn !== me) return { table: t, advice: null };
   const rivals = Array.from({ length: n - 1 }, (_, k) => t.players[(((me + t.dir * (k + 1)) % n) + n) % n]);
   const held = mine.hand?.length === mine.count ? mine.hand : hand;
-  const best = engine.advise({ hand: held, only: drawnCard(t, held), moves, top: t.top, color: t.color, others: rivals.map(p => p.count), seen: t.pile ?? [], lack: rivals.map(p => p.lack ?? {}),
+  const best = engine.advise({ hand: held, only: drawnCard(t, held), top: t.top, color: t.color, others: rivals.map(p => p.count), seen: t.pile ?? [], lack: rivals.map(p => p.lack ?? {}),
     known: rivals.map(p => (p.hand && p.hand.length <= p.count ? p.hand : null)) }, 3000)[0] ?? null;
   if (best && t.rec?.advice) t.rec.advice[t.v] = { card: best.card, color: best.color, chance: best.chance };
   // The chance would hint at what others hold, so it goes in the record, not to the phone.
-  return { table: t, advice: best && { ...(best.move && { move: best.move }), card: best.card, color: best.color, why: best.why } };
+  return { table: t, advice: best && { card: best.card, color: best.color, why: best.why } };
 }
 
 // The card the current player just drew, or undefined if that isn't clear.
@@ -190,9 +189,11 @@ function drawnCard(t, hand) {
 // What a phone is allowed to see: no secret tokens, and only your own hand.
 export function view(t, token) {
   const me = token ? t.players.findIndex(p => p.token === token) : -1;
+  // Counted from everything else, so it stays right when someone corrects their hand.
+  const deck = Math.max(0, 108 - 1 - (t.pile ?? []).length - t.players.reduce((n, p) => n + p.count, 0));
   return {
     app: engine.VERSION, code: t.code, v: t.v, round: t.round, id: t.rec?.id ?? null, status: t.status, turn: t.turn, dir: t.dir, top: t.top, color: t.color,
-    drew: t.drew, winner: t.winner, last: t.last, seen: t.pile ?? [], canUndo: !!t.before,
+    drew: t.drew, winner: t.winner, last: t.last, seen: t.pile ?? [], deck, canUndo: !!t.before,
     // Your own hand, so every copy of the page on your phone shows the same cards.
     me, hand: t.players[me]?.hand ?? null, handAt: t.players[me]?.handAt ?? 0, drawn: t.turn === me ? drawnCard(t, t.players[me]?.hand) ?? null : null,
     // ready: they have entered all their cards, so the advice can use them.
