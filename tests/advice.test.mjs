@@ -4,6 +4,7 @@ import E from '../public/engine.js';
 import { newTable, join, act, takeHand, view } from '../netlify/lib/table.mjs';
 import { handle } from '../netlify/lib/handle.mjs';
 import { finishedRound } from '../netlify/lib/history.mjs';
+import { check } from '../tools/stamp.mjs';
 import { localStore } from '../tools/dev-server.mjs';
 
 const start = () => act(join(newTable('ABCD', 'Ann', 't0'), 'Bo', 't1'), 0, { do: 'start', top: 'r5', color: 'r', turn: 0 });
@@ -95,4 +96,38 @@ test('through the server: advice arrives and is kept for the history', async () 
     const t = (await store.getWithMetadata(code, { type: 'json' })).data;
     assert.equal(finishedRound(t, a.token, { id: g.id }).turns[0].advice_card, 'wW');
   } finally { await stop(); }
+});
+
+test('the version matches the files, so phones know when to update', () => {
+  const { now, want } = check();
+  assert.equal(now, want, 'run npm run stamp');
+  assert.equal(view(start(), 't0').app, E.VERSION);
+});
+
+test('after drawing on purpose, only the drawn card or passing is suggested', () => {
+  let t = takeHand(takeHand(start(), 1, BO).table, 0, ['r1', 'r2', 'g1', 'g2', 'y1', 'y2', 'b1'], 1).table;
+  t = act(t, 0, { do: 'draw' });
+  assert.deepEqual(t.players[0].lack, {}, 'a draw on purpose gives nothing away');
+  for (const [drew, options] of [['r9', ['r9', null]], ['g7', [undefined]]]) {
+    const r = takeHand(t, 0, ['r1', 'r2', 'g1', 'g2', 'y1', 'y2', 'b1', drew], 2, true);
+    assert(options.includes(r.advice?.card), JSON.stringify(r.advice));
+    assert.equal(view(r.table, 't0').drawn, drew);
+    assert.equal(view(r.table, 't1').drawn, null);
+  }
+});
+
+test('holding back is only offered to phones that can show it', () => {
+  const s = { hand: ['r1', 'wF', 'wW'], top: 'r5', color: 'r', others: [7], known: [BO] };
+  assert(E.advise(s).every(p => p.card && !p.move));
+  assert.equal(E.advise({ ...s, moves: true }).filter(p => p.move === 'draw').length, 1);
+  assert(!E.advise({ ...s, hand: ['r1'], moves: true }).some(p => p.move));
+});
+
+test('says whose cards are missing, and uses the ones it has', () => {
+  let t = takeHand(start(), 0, ANN).table;
+  assert.deepEqual(view(t, 't1').players.map(p => p.ready), [true, false]);
+  t = play(takeHand(t, 1, BO).table, 0, 'wF', 'y');
+  assert.deepEqual(view(t, 't0').players.map(p => [p.count, p.ready]), [[6, false], [11, false]]);
+  const s = { hand: ['wW', 'b1', 'y2'], top: 'r5', color: 'r', others: [6] };
+  assert.equal(E.advise({ ...s, known: [['b3', 'b4', 'b6', 'b7']] })[0].color, 'y');
 });
