@@ -2,20 +2,13 @@
 
 An UNO assistant. Everyone joins the same game on their own phone, and each phone suggests the best card from its own hand.
 
-## Playing together
-
-1. One person types their name and taps **Start a game**. They get a four-letter code.
-2. Everyone else opens the invite link, or taps **Join a game** and types the code.
-3. Anyone sets the first discard and who goes first.
-4. Each person enters their own 7 cards, then taps what they do on their turn.
-
-The phones share the top discard, whose turn it is, the direction and how many cards each player holds. The server also knows each hand, so the advice can use it, but it never sends anyone's cards to another phone. Games disappear from use a day after the last tap.
-
 ## Playing with card holders
+
+This is the main way to play, and what the home screen leads with. The older version, one camera over two face-up hands (`table.html`), is kept as a backup under **Other ways to play**.
 
 Each player's phone sits in their holder with its back camera facing the cards. A tablet lies above the discard pile.
 
-1. Start and join a game as above, then tap **Read my cards in a holder** on each phone.
+1. Start a game on one phone and join it on the others, then tap **Read my cards in a holder** on each phone.
 2. Open `pile.html` on the tablet and type the game code. It isn't a player and never sees a hand.
 3. Deal, then tap **Start the round** on any phone. The first discard is filled in from the tablet.
 
@@ -24,6 +17,15 @@ Each player's phone sits in their holder with its back camera facing the cards. 
 Only card names leave the devices. The tablet's report is kept apart from the table (`-pile` in `netlify/lib/handle.mjs`), with the table's version when that card appeared, so an old card isn't taken for a new move. Each phone says when it is its player's turn, and the tablet makes the comments, using only what everyone can see.
 
 Known gap: if someone draws a card and plays it straight onto an identical one, neither camera can tell. They tap it in.
+
+## Playing without cameras
+
+1. One person types their name and taps **Start a game**. They get a four-letter code.
+2. Everyone else opens the invite link, or taps **Join a game** and types the code.
+3. Anyone sets the first discard and who goes first.
+4. Each person enters their own 7 cards, then taps what they do on their turn.
+
+The phones share the top discard, whose turn it is, the direction and how many cards each player holds. The server also knows each hand, so the advice can use it, but it never sends anyone's cards to another phone. Games disappear from use a day after the last tap.
 
 ## Saved rounds
 

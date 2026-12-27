@@ -60,6 +60,13 @@ input{font:500 18px/1.2 Rubik,system-ui,sans-serif;height:48px;width:100%;max-wi
 input:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
 #codebox{text-transform:uppercase;letter-spacing:.2em;max-width:150px}
 .stack{display:grid;gap:22px}
+a.button{display:inline-block;padding:12px 16px;border-radius:10px;background:var(--soft);line-height:1.2;text-decoration:none}.note a.button{background:var(--bg);margin-top:12px}
+a:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+.ways{display:grid;gap:22px;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))}
+.steps{list-style:none;margin:0;padding:0;display:grid;gap:26px}.steps li{display:grid;grid-template-columns:36px minmax(0,1fr);gap:14px}
+.steps i{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;font-style:normal;font-weight:700;border:2px solid var(--ink)}.steps .done i{background:var(--g);border-color:var(--g);color:#fff}
+.steps h2{padding-top:6px}.steps .people li{display:block}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .code{font-size:clamp(56px,20vw,104px);font-weight:900;letter-spacing:.08em;line-height:1;margin:10px 0}
 .people{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px;padding:0;list-style:none}
 .people li{background:#fff;color:#171717;border-radius:10px;padding:6px 12px;line-height:1.25;opacity:.72}

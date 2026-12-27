@@ -118,10 +118,10 @@ async function poll() {
     try {
       const r = await send({ do: 'see', code, token });
       if (!busy && seat?.token === token) {
-        const was = game?.v, wasLost = lost, held = seat.hand.join(), known = game && ready();
+        const was = game?.v, wasLost = lost, held = seat.hand.join(), known = game && ready(), above = !!game?.pile;
         lost = false;
         if (r.ok && r.game.me < 0 || r.status === 404) { error = r.error || 'You are not in this game any more.'; forget(); draw(); }
-        else if (r.ok) { receive(r.game); if (was !== game.v || wasLost || held !== seat.hand.join() || known !== ready()) draw(); pileTop(); look(); callTurn(); update(); }
+        else if (r.ok) { receive(r.game); if (was !== game.v || wasLost || held !== seat.hand.join() || known !== ready() || above !== !!game.pile) draw(); pileTop(); look(); callTurn(); update(); }
       }
     } catch { if (!lost) { lost = true; draw(); } }
   }
@@ -346,15 +346,16 @@ const drawOpening = () => [bar('<button data-do="home">Leave</button>') + `<p cl
 function drawHome() {
   const name = esc(recall('cardsense-name') || '');
   const nameBox = `<div><label for="name">Your name</label><input id="name" maxlength="16" autocomplete="given-name" value="${name}"></div>`;
-  if (joining) return [bar() + `<p class="hero">Join game ${joining}</p><p>You will see the same table as everyone else. Only you see your cards.</p>`,
+  if (joining) return [bar() + `<p class="hero">Join game ${joining}</p><p>Your phone reads your cards from your holder and shows only you the best move.</p>`,
     `<section class="stack">${nameBox}<div class="row"><button class="main" data-do="join" ${busy ? 'disabled' : ''}>Join game</button><button data-do="nojoin">Not this game</button></div>${SAVED}</section>`];
-  return [bar() + '<p class="hero">Play UNO together</p><p>One of you starts a game. Everyone else joins it with the code. Each phone then suggests the best card from its own hand.</p>',
+  return [bar() + '<p class="hero">Play UNO, a phone each</p><p>Your phone sits in your card holder, reads your cards and shows only you the best move. A tablet above the discard pile sees what everyone plays.</p>',
     `<section class="stack">${nameBox}
-      <div><h2>Start a game</h2><p class="quiet">You get a code to share.</p><button class="main gap" data-do="create" ${busy ? 'disabled' : ''}>Start a game</button></div>
-      <div><h2>Join a game</h2><label for="codebox" class="quiet">The four-letter code on the other phone</label><div class="row"><input id="codebox" maxlength="4" autocapitalize="characters" autocomplete="off" spellcheck="false"><button class="main" data-do="join" ${busy ? 'disabled' : ''}>Join game</button></div></div>
-      <div><h2>Only one phone?</h2><p class="quiet">Get advice for your own hand and enter everything yourself.</p><button class="gap" data-do="solo">Use one phone</button></div>
-      <div><h2>Play with card holders</h2><p class="quiet">Start or join a game above on each player's phone, then tap Read my cards in a holder. A tablet above the discard pile sees what is played.</p><p><a href="pile.html">This is the tablet above the pile</a></p></div>
-      <div><h2>Play with cards face up</h2><p class="quiet">For two players. A phone above the table reads every card, and a tablet between you shows the best move.</p><p><a href="camera.html">This is the camera phone</a></p><p><a href="table.html">This is the shared tablet</a></p></div></section>`];
+      <div class="ways"><div><h2>Start a game</h2><p class="quiet">You get a code to share.</p><button class="main gap" data-do="create" ${busy ? 'disabled' : ''}>Start a game</button></div>
+      <div><h2>Join a game</h2><label for="codebox" class="quiet">The four-letter code on the first phone</label><div class="row"><input id="codebox" maxlength="4" autocapitalize="characters" autocomplete="off" spellcheck="false"><button class="main" data-do="join" ${busy ? 'disabled' : ''}>Join game</button></div></div></div>
+      <div class="note"><h2>On the tablet above the pile?</h2><p>It needs no name. Start the game on a phone first, then type its code here.</p><a class="button" href="pile.html">Watch the discard pile</a></div></section>
+    <section><button data-do="other" aria-expanded="${!!ui.other}">Other ways to play</button>${ui.other ? `<div class="stack gap">
+      <div><h2>One camera over the whole table</h2><p class="quiet">The backup if you have no holders. For two players with their cards face up: a phone above the table reads every card, and a tablet or computer shows the best move.</p><div class="row gap"><a class="button" href="camera.html">This is the camera phone</a><a class="button" href="table.html">This is the shared screen</a></div></div>
+      <div><h2>One phone, no camera</h2><p class="quiet">Get advice for your own hand and tap everything in yourself.</p><button class="gap" data-do="solo">Use one phone</button></div></div>` : ''}</section>`];
 }
 
 const SAVED = '<p class="quiet gap">The app uses everyone\'s cards to work out its advice, but never shows yours to anyone else. When a round ends, it is saved with player names and everyone\'s cards.</p>';
@@ -368,11 +369,13 @@ function drawLobby() {
   const top = bar('<button data-do="leave">Leave game</button>') + (over ? `<p class="hero">${title}</p>` : '') +
     `<p>${over ? 'Same game, same code:' : 'Your game code'}</p><p class="code">${game.code}</p>
     <div class="row">${inviteButton()}${over && game.canUndo ? '<button data-do="undo">Undo last card</button>' : ''}</div><p id="say" role="status">${message}</p>`;
-  return [top, `<section><h2>${cards(game.players.length).replace('card', 'player')} in this game</h2>
-    <ul class="people">${names().map(n => `<li class="now">${n}</li>`).join('')}</ul>
-    <p class="quiet gap">${enough ? 'Everyone here? Deal 7 cards each and turn over the first discard. Then any one of you taps the button.' : 'Waiting for someone to join. On the other phone, open the invite link, or tap Join a game and type the code.'}</p>
-    <button class="main gap" data-do="setup" ${enough ? '' : 'disabled'}>${over ? 'Start next round' : 'Start the round'}</button>${SAVED}</section>
-    <section><h2>Playing with card holders?</h2><p class="quiet">${eyeOn ? 'This phone is reading your holder.' : 'Put this phone in your holder, with the back camera facing your cards.'} ${game.pile ? 'A camera is watching the discard pile.' : 'On the device above the discard pile, open the link below.'}</p><div class="row gap">${eyeButton().replace('<button', '<button class="main"')}<a href="pile.html?game=${game.code}">Watch the discard pile from this device</a></div></section>`];
+  // What is left to set up, in order. Only the players are essential: cards can also be tapped in.
+  const steps = [
+    [enough, 'Get everyone in', `<ul class="people">${names().map(n => `<li class="now">${n}</li>`).join('')}</ul><p class="quiet gap">${enough ? 'Anyone else can still join with the code.' : 'On the other phones, open the invite link or type the code.'}</p>`],
+    [eyeOn, 'Put this phone in your holder', eyeOn ? '<p class="quiet">It is reading your cards. Everyone does this on their own phone.</p>' : `<p class="quiet">The back camera faces your cards. No holder? Skip this and tap your cards in instead.</p><div class="row gap">${eyeButton().replace('<button', '<button class="main"')}</div>`],
+    [!!game.pile, 'Put the tablet above the pile', game.pile ? '<p class="quiet">It is watching the discard pile.</p>' : `<p class="quiet">On the tablet, open ${location.host}, tap Watch the discard pile and type ${game.code}. Without it, each phone asks what was played.</p>`],
+    [false, over ? 'Deal the next round' : 'Deal and start', `<p class="quiet">Deal 7 cards each and turn over the first discard. Then any one of you taps the button.</p><button class="main gap" data-do="setup" ${enough ? '' : 'disabled'}>${over ? 'Start next round' : 'Start the round'}</button>`]];
+  return [top, `<section><ol class="steps">${steps.map(([done, title, body], i) => `<li class="${done ? 'done' : ''}"><i aria-hidden="true">${done ? '✓' : i + 1}</i><div><h2>${title}${done ? '<span class="sr"> (done)</span>' : ''}</h2>${body}</div></li>`).join('')}</ol>${SAVED}</section>`];
 }
 
 const RULES = { two: 'Stack +2 on +2', four: 'Stack +4 on +4', mix: 'Stack +4 on +2', zero: 'Everyone passes hands on a 0', seven: 'Pick who to swap hands with on a 7', until: 'Draw until you can play' };
@@ -579,6 +582,7 @@ const GAME = {
   nojoin() { joining = ''; history.replaceState(null, '', location.pathname); },
   solo() { const old = recall('cardsense'); solo = old?.seats && !old.example ? old : FRESH; past = []; message = ''; ui.mode = solo.top ? 'hand' : 'top'; },
   home() { if (solo) solo = null; else forget(); message = ''; },
+  other() { ui.other = !ui.other; },
   menu() { ui.menu = !ui.menu; },
   async copy() {
     const link = `${location.origin}/?game=${game.code}`;
