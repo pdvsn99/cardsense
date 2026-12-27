@@ -1,11 +1,20 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import { finishedRound } from './history.mjs';
 import { newTable, join, act, takeHand, view, expired, Oops } from './table.mjs';
+import engine from '../../public/engine.js';
 
 // No letters that look or sound alike.
 const LETTERS = 'ACDEFGHJKMNPQRTUVWXY';
 const makeCode = () => Array.from({ length: 4 }, () => LETTERS[randomInt(LETTERS.length)]).join('');
 const reply = (status, body) => ({ status, body });
+
+// The device above the discard pile. It isn't a player, and is kept apart from the table so
+// that its reports never get in the way of a tap. It only ever sends the name of the top card.
+const CARDS = new Set(engine.fullDeck());
+const LIVE = 25000;   // it reports at least every 8 seconds
+const pileKey = code => code + '-pile';
+const readPile = async (store, code) => (await store.getWithMetadata(pileKey(code), { type: 'json' }))?.data ?? null;
+const pileView = p => (p && Date.now() - p.at < LIVE ? { card: p.card, sure: p.sure, v: p.v } : null);
 
 // store: a Netlify Blobs store with strong consistency.
 // save: puts a finished round in the history, and throws if it can't.
@@ -26,13 +35,28 @@ export async function handle(store, msg, save) {
 
     const code = String(msg.code ?? '').toUpperCase().trim();
     if (!/^[A-Z]{4}$/.test(code)) return reply(400, { error: 'A game code is four letters.' });
+    if (msg.do === 'above' || msg.do === 'pile') {
+      const [found, was] = await Promise.all([store.getWithMetadata(code, { type: 'json' }), readPile(store, code)]);
+      if (!found || expired(found.data)) return reply(404, { error: `There is no game called ${code}. Check the code.` });
+      const t = found.data;
+      let next;
+      if (msg.do === 'above') next = { token: randomBytes(16).toString('hex'), card: null, sure: false, v: t.v };
+      else {
+        if (!was || msg.token !== was.token) return reply(403, { error: 'Another device is watching the pile now.' });
+        const card = CARDS.has(msg.card) ? msg.card : null;
+        // v: the table's version when this card appeared, so an old card is never taken for a new move.
+        next = { token: was.token, card, sure: msg.sure === true, v: card === was.card && msg.n === was.n ? was.v : t.v, n: Number.isInteger(msg.n) ? msg.n : 0 };
+      }
+      await store.setJSON(pileKey(code), { ...next, at: Date.now() });
+      return reply(200, { token: next.token, game: view(t) });
+    }
     // If another phone saves first, look again and redo this tap on the new table.
     for (let i = 0; i < 6; i++) {
       const found = await store.getWithMetadata(code, { type: 'json' });
       if (!found || expired(found.data)) return reply(404, { error: `There is no game called ${code}. Check the code.` });
       const t = found.data;
       let token = String(msg.token ?? ''), next;
-      if (msg.do === 'see') return reply(200, { game: view(t, token) });
+      if (msg.do === 'see') return reply(200, { game: { ...view(t, token), pile: pileView(await readPile(store, code)) } });
       if (msg.do === 'log') {
         const round = finishedRound(t, token, msg);
         if (!round) return reply(410, { error: 'That round can no longer be saved.' });

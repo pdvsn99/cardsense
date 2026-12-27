@@ -4,7 +4,7 @@
 (function (root) {
   // Phones compare this with the server's copy and reload themselves when it differs.
   // It is a fingerprint of the files in public. Run  npm run stamp  after changing them.
-  const VERSION = 'a2be48d5';
+  const VERSION = '8755d9a5';
   const COLORS = ['r', 'y', 'g', 'b'];
   const COLOR_NAMES = { r: 'red', y: 'yellow', g: 'green', b: 'blue' };
   const VALUE_NAMES = { S: 'skip', R: 'reverse', D: 'draw two' };

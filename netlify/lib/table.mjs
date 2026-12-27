@@ -2,6 +2,7 @@
 // decides what a phone may see, and that never includes someone else's hand.
 import { randomUUID } from 'node:crypto';
 import engine from '../../public/engine.js';
+import { cleanGuesses } from './history.mjs';
 
 export const MAX_PLAYERS = 10;
 export const RULES = ['two', 'four', 'mix', 'zero', 'seven', 'until'];   // see engine.js
@@ -74,6 +75,10 @@ export function act(table, me, msg) {
     Object.assign(t.rec, { winner_seat: winner, finished_at: new Date().toISOString() });
     t.done = [...(t.done ?? []).filter(r => r.id !== t.rec.id), t.rec].slice(-3);
   };
+
+  // What this phone's camera made of the game since its last tap, saved with the round.
+  const saw = Array.isArray(msg.saw) ? cleanGuesses(msg.saw.map(g => ({ ...g, seat: me }))) : [];
+  if (saw.length && t.rec && msg.do !== 'start') t.rec.guesses = [...(t.rec.guesses ?? []), ...saw].slice(-500);
 
   if (msg.do === 'start') {
     must(n > 1, 'You need at least two players.');
@@ -158,9 +163,12 @@ export function act(table, me, msg) {
   } else if (msg.do === 'undo') {
     must(t.before, 'There is nothing to undo.');
     const { players, v, ...was } = t.before;
+    // Undone moves leave the record, but what the camera thought is worth keeping.
+    const guesses = t.rec?.guesses ?? [], kept = t.before.rec?.guesses?.length ?? 0;
     const undone = t.last, swaps = t.swaps ?? 0, moved = swaps !== (was.swaps ?? 0);
     Object.assign(t, was, { before: null, last: { id: t.v + 1, type: 'undo', by: mine.name, seat: me, undone } });
     t.players.forEach((p, i) => { typeof players[i] === 'number' ? p.count = players[i] : Object.assign(p, players[i], { handAt: Math.max(p.handAt ?? 0, players[i].handAt ?? 0) + (moved ? 1 : 0) }); });
+    if (t.rec && guesses.length) t.rec.guesses = guesses.map((g, i) => (i < kept || g.answer !== 'yes' ? g : { ...g, answer: 'undone', actual: null }));
     // Taking back a swap moves the hands again.
     t.swaps = moved ? swaps + 1 : swaps;
   } else if (msg.do === 'fix') {

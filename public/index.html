@@ -70,6 +70,7 @@ input:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
 .gap{margin-top:14px}
 .again{background:#fff;color:#171717;border-radius:10px;padding:8px 12px;margin:0 0 12px}
 .again.gap{margin:14px 0 0}
+header .again button:not(.main):not(.swatches button){background:var(--c,#e4e4e4)}
 #error{background:#171717;color:#fff;padding:12px max(16px,calc((100vw - 760px)/2))}
 #say{min-height:24px}
 @media(hover:hover){button:not(:disabled):hover{filter:brightness(.93)}.card:not(:disabled):hover{filter:none;transform:translateY(-4px)}}
@@ -79,6 +80,14 @@ input:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
 .gone .row{gap:8px 9px}.piles h2+.gone,.piles-phone h2+.gone{margin-top:8px}
 .card.mini{--s:28px;position:relative}
 .card.mini i{position:absolute;right:-7px;top:-7px;min-width:16px;height:16px;border-radius:8px;background:var(--ink);color:var(--bg);font:700 11px/16px Rubik,system-ui,sans-serif;text-align:center;text-shadow:none}
+#stage{position:relative;max-width:480px;border-radius:12px;overflow:hidden;background:#222}
+#stage video{position:absolute;inset:0;width:100%;height:100%;opacity:0}#stage canvas{position:relative;display:block;width:100%;height:auto}
+/* A phone lying sideways in its holder: everything needed for a turn fits without scrolling. */
+@media(orientation:landscape) and (max-height:500px){
+.held header{padding:10px max(16px,env(safe-area-inset-left));min-height:100vh}.held header>.row.between h1{display:none}
+.held header{position:relative}.held header>.row.between{position:absolute;right:16px;top:10px}.held header>.row.gap{margin:0 120px 8px 0}.held .table~.row.gap{margin:14px 0 0}.held .people{margin:0 120px 0 0}.held .people li{padding:3px 10px;display:flex;gap:8px;align-items:center}
+.held .table{margin-top:18px}.held .table h2{font-size:30px}.held .card.big{--s:84px}
+.held .again{padding:6px 12px}.held .swatches{grid-template-columns:repeat(4,1fr)}}
 .suit{display:contents}
 @media(max-width:959.98px){.suit.other{display:none}}
 /* Wide screens: the table stays put on the left, your cards are on the right. */
@@ -105,7 +114,16 @@ section{padding:18px 32px;max-width:820px}
 <div id="error" role="alert" hidden></div>
 <header id="top"></header>
 <main id="main"></main>
+<section id="eye" hidden><h2>Your card holder</h2><p id="sees" role="status"></p><div id="stage" class="gap"><video id="video" playsinline muted></video><canvas id="marks"></canvas></div></section>
 <script src="engine.js"></script>
+<script src="watcher.js"></script>
+<script src="corners.js"></script>
+<script src="corner-symbols.js"></script>
+<script src="link.js"></script>
+<script src="eye.js"></script>
+<script src="holder.js"></script>
+<script src="lines.js"></script>
+<script src="voice.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

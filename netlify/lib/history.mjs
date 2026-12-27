@@ -6,14 +6,15 @@ const URL = 'https://qkwrtartmuqqubdblxmy.supabase.co/rest/v1/rpc/';
 const KEY = 'sb_publishable_xadpyzwT_DONVY0UvBGDVQ_DnEsy1PZ';
 const CARDS = new Set(engine.fullDeck());
 
-// What the camera thought happened, and what the players said about it. Only from the table screen.
+// What the camera thought happened, and what the players said about it. From the table screen,
+// or from each player's phone (see `saw` in table.mjs).
 const TYPES = ['start', 'top', 'play', 'draw', 'take', 'pick', 'hand'], ANSWERS = ['yes', 'no', 'undone', 'missed'];
 const cardList = l => Array.isArray(l) && l.length <= 60 && l.every(c => CARDS.has(c));
 const share = v => (Number.isFinite(v) && v >= 0 && v <= 1 ? v : null);
-function cleanGuesses(list) {
+export function cleanGuesses(list) {
   return (Array.isArray(list) ? list : []).slice(0, 500)
     .filter(g => g && Number.isInteger(g.v) && TYPES.includes(g.type) && ANSWERS.includes(g.answer) && cardList(g.guessed) && (g.actual == null || cardList(g.actual)))
-    .map(g => ({ v: g.v, seat: [0, 1].includes(g.seat) ? g.seat : null, type: g.type, guessed: g.guessed, answer: g.answer, actual: g.actual ?? null, likeness: share(g.likeness), margin: share(g.margin) }));
+    .map(g => ({ v: g.v, seat: Number.isInteger(g.seat) && g.seat >= 0 && g.seat < 10 ? g.seat : null, type: g.type, guessed: g.guessed, answer: g.answer, actual: g.actual ?? null, likeness: share(g.likeness), margin: share(g.margin) }));
 }
 
 // Joins the moves everyone saw with the hands one phone has just sent.
@@ -23,8 +24,8 @@ export function finishedRound(t, token, msg) {
   const seat = token && rec ? rec.tokens.indexOf(token) : -1;
   if (seat < 0) return null;
   const sent = new Map((Array.isArray(msg.turns) ? msg.turns : []).slice(0, 1000).map(x => [x?.v, x]));
-  const { tokens, moves, advice = {}, ...round } = rec;
-  const guesses = cleanGuesses(msg.guesses);
+  const { tokens, moves, advice = {}, guesses: noted = [], ...round } = rec;
+  const sentGuesses = cleanGuesses(msg.guesses), guesses = sentGuesses.length ? sentGuesses : noted;
   return { ...round, ...(guesses.length && { guesses }), turns: moves.map(({ hit, drew, ...m }) => {
     const told = advice[m.v];
     if (told) m = { ...m, advice_card: told.card, advice_color: told.color, advice_chance: told.chance };

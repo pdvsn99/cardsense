@@ -46,8 +46,9 @@ async function tell(msg, after) {
   if (busy) return;
   busy = true; error = ''; draw();
   try {
-    const r = await send({ code: seat?.code, token: seat?.token, v: game?.v, ...msg });
-    if (r.ok) { after?.(r); if (r.game && seat) receive(r.game); }
+    const r = await send({ code: seat?.code, token: seat?.token, v: game?.v, ...(saw.length && { saw }), ...msg });
+    if (r.ok) {
+      saw = []; after?.(r); if (r.game && seat) receive(r.game); }
     else {
       error = r.error || 'That did not work. Tap again.';
       if (r.game) receive(r.game);
@@ -57,7 +58,7 @@ async function tell(msg, after) {
   busy = false; draw();
 }
 
-function forget() { seat = game = null; ui.setup = ui.sel = null; remember('cardsense-seat'); }
+function forget() { eyeOff(); seat = game = null; ui.setup = ui.sel = null; remember('cardsense-seat'); }
 // Any change I make to my cards. The server gets it once the hand is complete.
 const editHand = hand => saveSeat({ hand, dirty: true, handAt: Date.now() });
 function saveSeat(change) { seat = { ...seat, ...change }; remember('cardsense-seat', seat); }
@@ -65,6 +66,9 @@ function saveSeat(change) { seat = { ...seat, ...change }; remember('cardsense-s
 // Take in a newer table, and keep this phone's hand in step with it.
 function receive(g) {
   if (game && g.v < game.v) return;
+  // Only some answers say what the camera above the pile sees.
+  if (g.pile === undefined) g.pile = game?.pile ?? null;
+  if (game?.v !== g.v) { readings = []; refused = ''; }
   game = g;
   if (g.round !== seat.round) {
     // The next round began before this phone saw the last one end.
@@ -100,7 +104,7 @@ const ready = () => game.players.map(p => +!!p.ready).join('');
 // for a quiet moment, and tries once per version so it can't go round in circles.
 let tapped = 0;
 function update() {
-  if (!game?.app || game.app === E.VERSION || busy || sending || solo || ui.setup || ui.sel !== null || Date.now() - tapped < 5000) return;
+  if (!game?.app || game.app === E.VERSION || busy || sending || solo || eyeOn || ui.setup || ui.sel !== null || Date.now() - tapped < 5000) return;
   try {
     if (sessionStorage.getItem('cardsense-updated') === game.app) return;
     sessionStorage.setItem('cardsense-updated', game.app);
@@ -117,12 +121,12 @@ async function poll() {
         const was = game?.v, wasLost = lost, held = seat.hand.join(), known = game && ready();
         lost = false;
         if (r.ok && r.game.me < 0 || r.status === 404) { error = r.error || 'You are not in this game any more.'; forget(); draw(); }
-        else if (r.ok) { receive(r.game); if (was !== game.v || wasLost || held !== seat.hand.join() || known !== ready()) draw(); update(); }
+        else if (r.ok) { receive(r.game); if (was !== game.v || wasLost || held !== seat.hand.join() || known !== ready()) draw(); pileTop(); look(); callTurn(); update(); }
       }
     } catch { if (!lost) { lost = true; draw(); } }
   }
 }
-const loop = async () => { await poll(); if (!document.hidden) await sendRounds(); setTimeout(loop, 2500); };
+const loop = async () => { await poll(); if (!document.hidden) await sendRounds(); setTimeout(loop, eyeOn && game?.status === 'playing' && game.turn === game.me ? 1000 : 2500); };
 document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
 
 // ---------- Saving finished rounds ----------
@@ -185,6 +189,131 @@ function tableAdvice() {
   return told.alone ? advice(myState())[0] ?? null : told.play;
 }
 
+// ---------- Reading my cards in a holder ----------
+// This phone's own camera reads the holder. holder.js compares it with the game and with
+// the camera above the discard pile, and either does what just happened or asks about it.
+const frame = document.createElement('canvas');
+let brought = '', eyeOn = false, eyeBusy = false, readings = [], sight = null, notice = null, noticeAt = 0, refused = '', saw = [];
+const eye = CardEye({ video: $('video'), frame, held: () => true, seen: r => {
+  readings = [...readings, { ...r, got: Date.now() }].slice(-5);
+  sight = r;
+  if (!document.hidden) CameraLink.draw({ stage: $('stage'), video: $('video'), marks: $('marks'), frame }, r);
+  look();
+} });
+async function eyeStart() {
+  voice.unlock();
+  if (eyeOn || eyeBusy) return;
+  eyeBusy = true; error = ''; draw();
+  try { await eye.start(); eyeOn = true; saveSeat({ eye: true }); } catch (e) { error = e.message; }
+  eyeBusy = false; draw(); callTurn();
+}
+function eyeOff() { if (eyeOn) eye.stop(); eyeOn = false; readings = []; sight = notice = null; }
+
+// What the holder shows, once a few readings in a row agree.
+function holding() {
+  const now = readings.filter(r => Date.now() - r.got < 6000);
+  return eyeOn && now.length > 2 ? CardHolder.steady(now) : null;
+}
+// The card on the pile fills in the first discard, unless someone picked it by hand.
+function pileTop() {
+  const d = ui.setup, c = game.pile?.card;
+  if (d && !d.fix && !d.chosen && c && c !== d.top) { Object.assign(d, { top: c, color: E.isWild(c) ? null : c[0] }); draw(); }
+}
+function look() {
+  if (!seat || !game) return;
+  const held = holding(), me = game.players[game.me];
+  const text = !eyeOn ? '' : !sight ? 'Looking for your cards.' : !held ? 'Reading your cards.' : `I can see ${cards(held.length)}.` + (game.status === 'playing' && held.length < me.count ? ` You hold ${me.count}, so check that every top left corner shows.` : '');
+  if ($('sees').textContent !== text) $('sees').textContent = text;
+  if (busy || ui.setup || game.status !== 'playing' || (eyeOn && !held) || drawn.length) return;
+  const n = CardHolder.follow({ hand: seat.hand, count: me.count, mine: game.turn === game.me, top: game.top, color: game.color, due: game.due, drew: game.drew, drawn: game.drawn, rules: game.rules, v: game.v, undone: game.last?.type === 'undo' }, held, game.pile);
+  const key = JSON.stringify(n && { ...n, auto: 0, slow: 0 });
+  if (key !== notice?.key) {
+    const shown = notice?.shown;
+    notice = n && { ...n, key }; noticeAt = Date.now();
+    if (shown) draw();
+  } else if (n) Object.assign(notice, n);
+  if (!notice || notice.shown || key === refused) return;
+  // Wilds need a colour and a 7 may need a name, so those are always asked.
+  const c = notice.type === 'play' || notice.type === 'drawplay' ? notice.card : null, choose = c && (E.isWild(c) || pickWho(c));
+  if (Date.now() - noticeAt < (notice.slow ? 5000 : notice.auto ? 600 : 1500)) return;
+  if (notice.auto && !choose) return doIt('yes');
+  notice.shown = true; draw();
+}
+const pickWho = c => c[1] === '7' && game.rules.seven && game.players.length > 2 && seat.hand.length > 1;
+
+// How sure the camera was, for the least sure of these cards. Saved with the round.
+function noted(n, answer) {
+  const list = n.cards || [n.card], hits = list.map(c => readings.flatMap(r => r.cards).filter(x => x.card === c)).filter(l => l.length)
+    .map(l => [l.reduce((t, x) => t + x.like, 0) / l.length, l.reduce((t, x) => t + x.lead, 0) / l.length]).sort((a, b) => a[1] - b[1])[0];
+  return { v: game.v, type: { add: seat.hand.length ? 'pick' : 'start', drawplay: 'draw' }[n.type] || n.type, guessed: list, answer, actual: answer === 'yes' ? list : null, ...(hits && { likeness: hits[0], margin: hits[1] }) };
+}
+// One message to the table, and this phone brought in step with the answer.
+async function step(msg, before) {
+  const r = await send({ code: seat.code, token: seat.token, v: game.v, ...msg });
+  if (!r.ok) { if (r.game) receive(r.game); throw Object.assign(new Error(r.error || 'That did not work. Tap again.'), { status: r.status }); }
+  before?.();
+  if (r.game) receive(r.game);
+}
+const giveHand = async () => { await step({ do: 'hand', hand: seat.hand, at: seat.handAt || 0 }); saveSeat({ dirty: false }); };
+// Tells the table what the cameras saw. color: called for a wild. other: who to swap with on a 7.
+async function doIt(answer, color, other) {
+  if (busy || !notice) return;
+  const n = notice, key = n.key;
+  if (answer === 'no') { saw.push(noted(n, 'no')); refused = key; notice = null; return draw(); }
+  saw.push(noted(n, 'yes'));
+  const sent = note => () => { keepTurn(note); saw = []; };
+  busy = true; error = ''; notice = null; draw();
+  try {
+    if (n.type === 'add') { editHand(sorted([...seat.hand, ...n.cards])); message = `Added ${n.cards.length > 3 ? cards(n.cards.length) : n.cards.map(E.name).join(' and ')} from your holder.`; }
+    if (n.type === 'take') { await step({ do: 'take', saw }, sent(noteTurn())); editHand(sorted([...seat.hand, ...n.cards])); message = `Counted you as taking ${cards(n.cards.length)}.`; }
+    if (n.type === 'draw' || n.type === 'drawplay') for (const c of n.cards) {
+      await step({ do: 'draw', saw }, sent(noteTurn()));
+      editHand(sorted([...seat.hand, c]));
+      await giveHand();
+      message = `You drew ${E.name(c)}.`;
+      if (!E.canPlay(c, seat.hand, game.top, game.color) && !game.rules.until) { const kept = noteTurn(); await step({ do: 'pass' }, () => keepTurn(kept)); message += ' It does not fit, so your turn is over.'; }
+    }
+    if (n.type === 'play' || n.type === 'drawplay') {
+      const note = noteTurn(), c = n.card, hand = seat.hand.slice();
+      hand.splice(hand.indexOf(c), 1);
+      await step({ do: 'play', card: c, color: color || c[0], with: other ?? undefined, saw }, () => { sent(note)(); saveSeat({ hand }); });
+      message = `${n.type === 'play' ? 'You played' : 'You drew and played'} ${E.name(c)}.${hand.length === 1 ? ' One card left: say UNO!' : ''}`;
+    }
+  } catch (e) {
+    // If the table moved on first, the cameras simply look again.
+    if (e.status !== 409) { error = e.status ? e.message : 'Could not reach the game. Check your signal.'; if (e.status) refused = key; }
+  }
+  readings = []; busy = false; draw(); callTurn();
+}
+function question() {
+  const n = notice;
+  if (!n?.shown) return '';
+  if (n.type === 'hint') {
+    const text = n.why === 'owed' ? (game.players[game.me].count === 7 && !seat.hand.length ? `I can see ${n.got} of your 7 cards. Check that every top left corner shows, or tap the missing ones in below.` : `I can see ${n.got} of your ${cards(n.need)} to pick up. Put them in your holder.`)
+      : n.why === 'illegal' ? `${cap(E.name(n.card))} does not go on ${E.name(game.top)}. Take it back.`
+      : `I can see ${cards(n.got)} that ${n.got === 1 ? 'is' : 'are'} not in your hand${n.need ? `, but you only pick up ${n.need}` : ''}. Check your holder.`;
+    return `<p class="again">${text}</p>`;
+  }
+  const c = n.card, wild = c && E.isWild(c), what = c ? (wild ? 'a ' : '') + E.name(c) : n.cards.map(E.name).join(' and ');
+  const ask = n.type === 'play' ? `Did you play ${what}?` : n.type === 'drawplay' ? `Did you draw and play ${what}?` : n.type === 'take' ? `Did you take ${what}?` : `Did you draw ${what}?`;
+  return `<div class="again" id="ask"><h3>${ask}</h3>${wild ? `<p>Tap the colour you call:</p>${colours('data-saw')}` : c && pickWho(c) ? `<p>Tap who you swap with:</p>${swapWith('data-sawwith', -1)}` : ''}<div class="row gap">${wild || (c && pickWho(c)) ? '' : '<button class="main" data-do="sawyes">Yes</button>'}<button data-do="sawno">No</button></div></div>`;
+}
+const eyeButton = () => (eyeOn ? '' : `<button data-do="eye" ${eyeBusy ? 'disabled' : ''}>${seat.eye ? 'Start reading my holder again' : 'Read my cards in a holder'}</button>`);
+
+// ---------- Saying it is my turn ----------
+// Each phone calls its own player. The jokes come from the device above the pile.
+let called = '';
+const voice = CardVoice({ ask: ([kind]) => ({ code: seat.code, token: seat.token, seat: game.me, kind, n: 0 }), text: ([kind]) => CardLines.line(kind, 0, game.players[game.me].name, '') });
+const speaks = () => seat.voice ?? !!seat.eye;
+function callTurn() {
+  if (!seat || busy || game?.status !== 'playing' || game.turn !== game.me) { if (!busy) called = ''; return; }
+  // A move that gives me another turn is worth calling again, but drawing a card isn't.
+  const l = game.last, mine = l?.seat === game.me, again = mine && l.type === 'play', key = [game.id, l?.id].join();
+  if (called === key || (called && mine && !again)) return;
+  called = key;
+  if (speaks()) voice.talk([again ? 'again' : 'turn']);
+}
+
 // ---------- Screens ----------
 function draw() {
   // Redrawing replaces everything, so keep typing and keyboard focus.
@@ -202,6 +331,12 @@ function draw() {
   for (const [id, value] of typed) if ($(id)) $(id).value = value;
   if (focus) document.querySelector(focus)?.focus({ preventScroll: true });
   if (!game?.drew && !drawn.length) ui.got = null;
+  $('eye').hidden = !eyeOn;
+  // Nobody wants to reach into a holder to scroll, so bring a new turn or question into view.
+  const now = eyeOn && game?.status === 'playing' ? [game.round, game.turn === game.me, notice?.shown && notice.key].join() : '';
+  if (now && now !== brought) scrollTo(0, 0);
+  brought = now;
+  document.body.classList.toggle('held', eyeOn && game?.status === 'playing' && !ui.setup);
   if (!busy) sendHand();
 }
 
@@ -218,7 +353,8 @@ function drawHome() {
       <div><h2>Start a game</h2><p class="quiet">You get a code to share.</p><button class="main gap" data-do="create" ${busy ? 'disabled' : ''}>Start a game</button></div>
       <div><h2>Join a game</h2><label for="codebox" class="quiet">The four-letter code on the other phone</label><div class="row"><input id="codebox" maxlength="4" autocapitalize="characters" autocomplete="off" spellcheck="false"><button class="main" data-do="join" ${busy ? 'disabled' : ''}>Join game</button></div></div>
       <div><h2>Only one phone?</h2><p class="quiet">Get advice for your own hand and enter everything yourself.</p><button class="gap" data-do="solo">Use one phone</button></div>
-      <div><h2>Play with a camera</h2><p class="quiet">For two players with their cards face up. A phone above the table reads the cards, and a tablet between you shows the best move.</p><p class="gap"><a href="camera.html">This is the camera phone</a></p><p class="gap"><a href="table.html">This is the shared tablet</a></p></div></section>`];
+      <div><h2>Play with card holders</h2><p class="quiet">Start or join a game above on each player's phone, then tap Read my cards in a holder. A tablet above the discard pile sees what is played.</p><p><a href="pile.html">This is the tablet above the pile</a></p></div>
+      <div><h2>Play with cards face up</h2><p class="quiet">For two players. A phone above the table reads every card, and a tablet between you shows the best move.</p><p><a href="camera.html">This is the camera phone</a></p><p><a href="table.html">This is the shared tablet</a></p></div></section>`];
 }
 
 const SAVED = '<p class="quiet gap">The app uses everyone\'s cards to work out its advice, but never shows yours to anyone else. When a round ends, it is saved with player names and everyone\'s cards.</p>';
@@ -235,7 +371,8 @@ function drawLobby() {
   return [top, `<section><h2>${cards(game.players.length).replace('card', 'player')} in this game</h2>
     <ul class="people">${names().map(n => `<li class="now">${n}</li>`).join('')}</ul>
     <p class="quiet gap">${enough ? 'Everyone here? Deal 7 cards each and turn over the first discard. Then any one of you taps the button.' : 'Waiting for someone to join. On the other phone, open the invite link, or tap Join a game and type the code.'}</p>
-    <button class="main gap" data-do="setup" ${enough ? '' : 'disabled'}>${over ? 'Start next round' : 'Start the round'}</button>${SAVED}</section>`];
+    <button class="main gap" data-do="setup" ${enough ? '' : 'disabled'}>${over ? 'Start next round' : 'Start the round'}</button>${SAVED}</section>
+    <section><h2>Playing with card holders?</h2><p class="quiet">${eyeOn ? 'This phone is reading your holder.' : 'Put this phone in your holder, with the back camera facing your cards.'} ${game.pile ? 'A camera is watching the discard pile.' : 'On the device above the discard pile, open the link below.'}</p><div class="row gap">${eyeButton().replace('<button', '<button class="main"')}<a href="pile.html?game=${game.code}">Watch the discard pile from this device</a></div></section>`];
 }
 
 const RULES = { two: 'Stack +2 on +2', four: 'Stack +4 on +4', mix: 'Stack +4 on +2', zero: 'Everyone passes hands on a 0', seven: 'Pick who to swap hands with on a 7', until: 'Draw until you can play' };
@@ -244,7 +381,7 @@ const rulesOn = r => Object.keys(RULES).filter(k => r?.[k]).map(k => RULES[k]);
 // Used to start a round, and to put the table right if someone forgot to tap.
 function drawSetup() {
   const d = ui.setup, fix = d.fix, ready = d.top && d.color && d.turn !== null;
-  const top = bar('<button data-do="cancel">Cancel</button>') + `<div class="table"><div class="pile">${d.top ? picture(d.top) + '<span>Top discard</span>' : '<span>No discard yet</span>'}</div>
+  const top = bar('<button data-do="cancel">Cancel</button>') + `<div class="table"><div class="pile">${d.top ? picture(d.top) + `<span>${!fix && !d.chosen && game.pile?.card === d.top ? 'Seen on the pile' : 'Top discard'}</span>` : '<span>No discard yet</span>'}</div>
     <div><h2>${fix ? 'Fix the table' : 'Set up the round'}</h2><p>${fix ? 'Make this match the real table. Every phone will update.' : 'Match the real table: the first discard, and who goes first.'}</p>
     <button class="main gap" data-do="${fix ? 'savefix' : 'start'}" ${ready && !busy ? '' : 'disabled'}>${fix ? 'Save for everyone' : 'Start for everyone'}</button></div></div>`;
   return [top, `<section><h2>${fix ? 'Whose turn is it?' : 'Who goes first?'}</h2><div class="row gap">${names().map((n, i) => `<button data-first="${i}" class="${d.turn === i ? 'main' : ''}" aria-pressed="${d.turn === i}">${n}</button>`).join('')}</div>
@@ -331,11 +468,12 @@ function drawTable() {
   else if (waiting.length) say += `<p class="again gap"><b>Advice is weaker.</b> Waiting for ${waiting.join(' and ')} to enter their cards.</p>`;
   // My last card gave me another turn, so say so before suggesting the next one.
   if (mine && l?.type === 'play' && l.seat === game.me) say = `<p class="again"><b>Go again.</b> ${l.hit ? `${esc(l.hit)} ${l.drew ? `draws ${l.drew} and ` : ''}misses a turn.` : 'With two players, a reverse skips the other player.'}</p>` + say;
+  say = question() + (seat.eye && !eyeOn ? `<div class="again"><div class="row">${eyeButton()}</div></div>` : '') + (notice?.shown && notice.type !== 'hint' ? '' : say);
   const n = game.players.length;
   const strip = Array.from({ length: n }, (_, k) => (((game.me + game.dir * k) % n) + n) % n).map(i =>
     `<li class="${i === game.turn ? 'now' : ''}">${i === game.me ? 'You' : esc(game.players[i].name)}<b>${game.players[i].count}</b></li>`).join('');
   const top = bar(`<button data-do="menu" aria-expanded="${ui.menu}">Game ${game.code}</button>`) +
-    (ui.menu ? `<div class="row gap">${inviteButton()}<button data-do="fix">Fix the table</button><button data-do="end">End round</button><button data-do="leave">Leave game</button></div>` : '') +
+    (ui.menu ? `<div class="row gap">${inviteButton()}${eyeOn ? '<button data-do="eyeoff">Stop reading my holder</button>' : eyeButton()}<button data-do="voice">Say when it's my turn: ${speaks() ? 'on' : 'off'}</button><button data-do="fix">Fix the table</button><button data-do="end">End round</button><button data-do="leave">Leave game</button></div>` : '') +
     `<ul class="people" aria-label="Cards each player holds, in turn order">${strip}</ul>
     <div class="table"><div class="pile">${picture(game.top)}<span>Top discard</span>${E.isWild(game.top) ? `<b>${cap(E.COLOR_NAMES[game.color])} called</b>` : ''}<span>Draw pile: ${game.deck}</span></div><div aria-live="polite">${say}</div></div>
     <div class="row gap"><span>${hitMe && !mine ? '' : lastMove()}</span>${game.canUndo ? `<button data-do="undo" ${off}>Undo</button>` : ''}</div><div class="piles">${piles()}</div>`;
@@ -447,7 +585,12 @@ const GAME = {
     try { await navigator.clipboard.writeText(link); message = 'Link copied. Send it to the other players.'; } catch { message = 'Send this link: ' + link; }
     draw();
   },
-  setup() { ui.setup = { rules: { ...game.rules }, top: null, color: 'r', turn: null }; ui.pick = 'r'; },
+  setup() { ui.setup = { rules: { ...game.rules }, top: null, color: 'r', turn: null }; ui.pick = 'r'; pileTop(); },
+  eye() { ui.menu = false; eyeStart(); },
+  eyeoff() { ui.menu = false; eyeOff(); saveSeat({ eye: false }); },
+  voice() { saveSeat({ voice: !speaks() }); if (speaks()) voice.talk(['turn']); else voice.shush(); },
+  sawyes() { doIt('yes'); },
+  sawno() { doIt('no'); },
   fix() { ui.menu = false; ui.setup = { fix: true, top: game.top, color: game.color, turn: game.turn, dir: game.dir }; },
   cancel() { ui.setup = null; },
   dir() { ui.setup.dir = -ui.setup.dir; },
@@ -498,15 +641,18 @@ document.addEventListener('click', e => {
   if (!b || b.disabled) return;
   const d = b.dataset;
   tapped = Date.now();
+  voice.unlock();
   error = '';
   if (d.do) (solo && SOLO[d.do] || GAME[d.do])();
   else if (d.c) ui.pick = d.c;
   else if (d.k) {
-    if (ui.setup) Object.assign(ui.setup, { top: d.k, color: E.isWild(d.k) ? null : d.k[0] });
+    if (ui.setup) Object.assign(ui.setup, { chosen: true, top: d.k, color: E.isWild(d.k) ? null : d.k[0] });
     else if (solo && ui.mode === 'top') change({ top: d.k, color: E.isWild(d.k) ? solo.color : d.k[0], waiting: false }, d.k[1] === 'R' && solo.others.length > 1 ? 'If someone just played this reverse, tap Swap direction.' : '');
     else addCard(d.k);
   }
   else if (d.color) { if (ui.setup) ui.setup.color = d.color; else change({ color: d.color }); }
+  else if (d.saw) doIt('yes', d.saw);
+  else if (d.sawwith) doIt('yes', '', +d.sawwith);
   else if (d.bestcall) (solo ? SOLO.sbest : GAME.best)(d.bestcall);
   else if (d.bestwith) GAME.best('', +d.bestwith);
   else if (d.call) playCard(seat.hand[ui.sel], d.call, d.with && +d.with);
