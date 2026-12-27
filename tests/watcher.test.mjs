@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-const { settle, notice } = createRequire(import.meta.url)('../public/watcher.js');
+const { settle, notice, moved } = createRequire(import.meta.url)('../public/watcher.js');
 
 const layout = { axis: 'x', a: 0.35, b: 0.65 };
 const shot = (low, high, mid) => ({ w: 100, h: 100, cards: [...low.map(c => [c, 10]), ...high.map(c => [c, 90]), ...mid.map(c => [c, 50])].map(([card, x]) => ({ card, x, y: 50 })) });
@@ -68,4 +68,13 @@ test('an arm hiding most of a hand is not a play, even if a matching card is in 
   const hand = ['r7', 'b2', 'g4', 'y5', 'b9'], g = game({ hands: [hand, ['y1', 'y2']], counts: [5, 2] });
   assert.equal(notice(g, all(g, { 0: ['b9'], 2: ['r3', 'r7'] })).why, 'hidden');
   assert.equal(notice(g, all(g, { 0: hand.slice(1), 2: ['r7'] })).type, 'play');
+});
+
+test('the phone notices a card being laid down, but not noise or a change of light', () => {
+  const flat = (o = 0) => Uint8ClampedArray.from({ length: 160 * 160 * 4 }, (_, i) => 120 + o + (i * 7919) % 9);
+  const card = flat(); for (let y = 50; y < 54; y++) for (let x = 50; x < 53; x++) card[(y * 160 + x) * 4] = 200;
+  assert.equal(moved(null, flat()), true);
+  assert.equal(moved(flat(), flat()), false);
+  assert.equal(moved(flat(), flat(40)), false);
+  assert.equal(moved(flat(), card), true);
 });

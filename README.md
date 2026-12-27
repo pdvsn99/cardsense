@@ -17,6 +17,8 @@ When a round ends, it is saved in Supabase: player names, every move, the hands,
 
 The server needs `ROUND_SECRET` set in Netlify. Only its fingerprint is stored in Supabase.
 
+The camera page can also read overlapping cards held upright in rows, from their top left corners (`public/corners.js`). Choose "Cards in a holder" on the phone. This is a trial, and the table screen does not use it yet.
+
 The winner of each round gets the points left in the other hand, and the table screen keeps a running score to 500.
 
 The table screen says whose turn it is, with a joke from `public/lines.js` that fits the game. It uses the device's own voice. For a nicer one, set `ELEVENLABS_API_KEY` in Netlify, and `ELEVENLABS_VOICE` to a voice ID to choose another voice. Player names are then sent to ElevenLabs. Each sentence is made once and kept (`netlify/lib/voice.mjs`). After changing either voice setting, publish the site again for it to take effect.

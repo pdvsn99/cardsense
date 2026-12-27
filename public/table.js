@@ -87,6 +87,9 @@
     if (same(open.guessed, cards)) open.answer = 'yes';
     open.actual = cards; delete open.open; save();
   }
+  // Changing the top card is only the camera's mistake if it still sees the old one.
+  // If it sees the new one, the players swapped the card.
+  const misread = (card) => { const pile = steady()?.[2] || []; return card !== game.top && pile.includes(game.top) && !pile.includes(card); };
   // Points for the cards left in the loser's hand, by the official rules.
   const points = (c) => (E.isWild(c) ? 50 : /\d/.test(c[1]) ? +c[1] : 20);
   // The winner of a round gets the points left in the other hand. Kept by round, so undoing
@@ -374,7 +377,7 @@
   let menu = {};
   function fixMenu() {
     popup('Fix something', `<p>To change a hand, tap one of its cards, or + to add one.</p><div class="row"><button data-do="fixtop">Change the top card</button><button data-do="fixturn">It is ${name(1 - game.turn)}'s turn</button><button data-do="end">End the round</button></div>`);
-    menu = { fixtop: () => popup('What is the top card?', '', (c) => withColour(c, (color) => right('top', null, [game.top], [c], () => fix({ top: c, color })))), fixturn: () => { close(); fix({ turn: 1 - game.turn }); }, end: () => { close(); change(() => act(0, { do: 'end' })); } };
+    menu = { fixtop: () => popup('What is the top card?', '', (c) => withColour(c, (color) => { const go = () => fix({ top: c, color }); if (misread(c)) right('top', null, [game.top], [c], go); else { close(); go(); } })), fixturn: () => { close(); fix({ turn: 1 - game.turn }); }, end: () => { close(); change(() => act(0, { do: 'end' })); } };
   }
 
   // ---- Taps ----

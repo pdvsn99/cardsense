@@ -22,12 +22,16 @@ const CameraLink = (() => {
 
   // Labels each card, over the live picture or as a drawing if there isn't one.
   // more: { layout: the lines between the players, best: [card, side] to ring }
-  function draw({ stage, video, marks }, seen, more = {}) {
-    const picture = video.videoWidth > 0, pen = marks.getContext('2d');
+  // frame: on the camera phone, the very picture that was read, shown instead of the video.
+  // Phones can show a video turned or shrunk when they are held sideways.
+  function draw({ stage, video, marks, frame }, seen, more = {}) {
+    const picture = !!frame || video.videoWidth > 0, pen = marks.getContext('2d');
     stage.classList.toggle('drawn', !picture); video.hidden = !picture;
     if (marks.width !== seen.w || marks.height !== seen.h) { marks.width = seen.w || 1; marks.height = seen.h || 1; }
     stage.style.setProperty('--r', marks.width / marks.height);
     pen.clearRect(0, 0, marks.width, marks.height);
+    stage.classList.toggle('painted', !!frame);
+    if (frame) pen.drawImage(frame, 0, 0, marks.width, marks.height);
     // Keep writing readable even when a big picture is squeezed onto a phone.
     const scale = marks.width / (marks.clientWidth || marks.width), text = 14 * scale;
     pen.textAlign = 'center'; pen.textBaseline = 'middle'; pen.font = `700 ${text}px Rubik, system-ui, sans-serif`;
@@ -39,14 +43,18 @@ const CameraLink = (() => {
     }
     for (const c of seen.cards) {
       // When cards look small, as on a phone, use just the number so the labels don't hide them.
-      const short = c.size / scale < 75, label = short ? icon(c.card) : name(c.card, c.color);
-      if (!picture) { pen.fillStyle = FILL[c.color]; pen.fillRect(c.x - c.size * 0.35, c.y - c.size * 0.55, c.size * 0.7, c.size * 1.1); }
-      if (more.best?.(c)) { pen.strokeStyle = '#171717'; pen.lineWidth = 9 * scale; pen.beginPath(); pen.arc(c.x, c.y, c.size * 0.72, 0, 7); pen.stroke(); pen.strokeStyle = '#fff'; pen.lineWidth = 5 * scale; pen.stroke(); }
-      const wide = pen.measureText(label).width + 10 * scale, y = picture ? Math.min(c.y + c.size * 0.6, marks.height - text) : c.y;
+      // Cards in a holder overlap, so there is no room for long labels.
+      const short = seen.held || c.size / scale < 75, label = short ? icon(c.card) : name(c.card, c.color);
+      // Measured from the middle of the card, and turned to match cards lying on their side.
+      pen.save(); pen.translate(c.x, c.y); pen.rotate(-(seen.turn || 0) * Math.PI / 2);
+      if (!picture) { pen.fillStyle = FILL[c.color]; pen.fillRect(c.size * -0.35, c.size * -0.55, c.size * 0.7, c.size * 1.1); }
+      if (more.best?.(c)) { pen.strokeStyle = '#171717'; pen.lineWidth = 9 * scale; pen.beginPath(); pen.arc(0, 0, c.size * 0.72, 0, 7); pen.stroke(); pen.strokeStyle = '#fff'; pen.lineWidth = 5 * scale; pen.stroke(); }
+      const wide = pen.measureText(label).width + 10 * scale, y = !picture ? 0 : seen.turn ? c.size * 0.6 : Math.min(c.size * 0.6, marks.height - text - c.y);
       pen.fillStyle = !c.card ? '#fff' : short ? FILL[c.color] : '#171717';
-      pen.fillRect(c.x - wide / 2, y - text * 0.75, wide, text * 1.5);
-      pen.strokeStyle = '#fff'; pen.lineWidth = scale; pen.strokeRect(c.x - wide / 2, y - text * 0.75, wide, text * 1.5);
-      pen.fillStyle = !c.card || (short && c.color === 'y') ? '#171717' : '#fff'; pen.fillText(label, c.x, y);
+      pen.fillRect(-wide / 2, y - text * 0.75, wide, text * 1.5);
+      pen.strokeStyle = '#fff'; pen.lineWidth = scale; pen.strokeRect(-wide / 2, y - text * 0.75, wide, text * 1.5);
+      pen.fillStyle = !c.card || (short && c.color === 'y') ? '#171717' : '#fff'; pen.fillText(label, 0, y);
+      pen.restore();
     }
   }
 
