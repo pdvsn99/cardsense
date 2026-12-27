@@ -183,26 +183,9 @@
   // ---- Saying whose turn it is ----
   // The server has a nicer voice if it has been set up. Otherwise, or if that is slow,
   // the device's own voice is used. Browsers stay silent until the first tap, hence unlock().
-  let told = '', unlocked = false, speech = null, soon = 0, sound = null, source = null, talking = false, latest = 0, plain = false;
-  const clips = new Map(), shush = () => { latest++; talking = false; clearTimeout(soon); window.speechSynthesis?.cancel(); try { source?.stop(); } catch { /* not playing */ } };
-  const unlock = () => {
-    if (!unlocked) { unlocked = true; window.speechSynthesis?.speak(new SpeechSynthesisUtterance(' ')); const A = window.AudioContext || window.webkitAudioContext; if (A) sound = new A(); }
-    if (sound && sound.state !== 'running') sound.resume().catch(() => {});
-  };
-  // One sentence from the server, ready to play, or null.
-  function clip(seat, kind, n) {
-    const key = [...S.names, seat, kind, n].join('\n');
-    if (!sound || plain) return Promise.resolve(null);
-    if (!clips.has(key)) clips.set(key, (async () => {
-      try {
-        const res = await fetch('/api/voice', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: S.code, token: S.tokens[0], seat, kind, n }) });
-        if (res.ok) return await sound.decodeAudioData(await res.arrayBuffer());
-        plain = true;   // not set up, or refused: don't keep asking until the page is reloaded
-      } catch { clips.delete(key); }
-      return null;
-    })());
-    return clips.get(key);
-  }
+  let told = '';
+  const voice = CardVoice({ ask: ([seat, kind, n]) => ({ code: S.code, token: S.tokens[0], seat, kind, n }), text: ([seat, kind, n]) => Lines.line(kind, n, S.names[seat], S.names[1 - seat]) });
+  const { talk, shush, unlock } = voice;
   // Works through each list in turn, so the same joke doesn't come up twice running.
   const used = {};
   const pickLine = (kind) => {
@@ -212,36 +195,6 @@
     const plainOnes = Lines.COMMENTS.includes(kind) ? 0 : 1, jokes = Lines.LINES[kind].length - plainOnes; used[kind] = ((used[kind] ?? Math.floor(Math.random() * jokes)) + 1) % jokes;
     return used[kind] + plainOnes;
   };
-  // Speakers fall asleep between sentences and miss the start of the next one. A hiss too
-  // quiet to hear wakes them, and nothing is said until they have had time to.
-  const WAKE = 900;
-  function hiss() {
-    if (sound?.state !== 'running') return;
-    const b = sound.createBuffer(1, sound.sampleRate * 1.5, sound.sampleRate), d = b.getChannelData(0), h = sound.createBufferSource();
-    for (let i = 0; i < d.length; i++) d[i] = (Math.random() - 0.5) * 0.0008;
-    h.buffer = b; h.connect(sound.destination); h.start();
-  }
-  const playClip = (made) => new Promise((ok) => { source = sound.createBufferSource(); source.buffer = made; source.connect(sound.destination); source.onended = ok; source.start(); });
-  const readOut = (text) => new Promise((ok) => {
-    const v = window.speechSynthesis;
-    if (!v) return ok();
-    speech = new SpeechSynthesisUtterance(text); speech.lang = navigator.language || 'en-GB'; speech.onend = speech.onerror = ok; v.speak(speech);
-    setTimeout(ok, 9000);   // some browsers never say when they have finished
-  });
-  // Says one or more lines in a row: [[seat, kind, n], ...]. A newer call takes over.
-  async function talk(...parts) {
-    shush();
-    const mine = latest, from = Date.now(), ready = parts.map((p) => Promise.race([clip(...p), L.wait(4000)]));
-    talking = true; hiss();
-    for (const [i, [seat, kind, n]] of parts.entries()) {
-      const made = await ready[i];
-      await L.wait(i ? 250 : Math.max(0, WAKE - (Date.now() - from)));
-      if (mine !== latest) return;
-      if (made && sound.state === 'running') await playClip(made); else await readOut(Lines.line(kind, n, S.names[seat], S.names[1 - seat]));
-      if (mine !== latest) return;
-    }
-    talking = false;
-  }
 
   // ---- Chipping in ----
   let aside = null, turnAt = 0, nextAt = 0, chips = 0;
@@ -258,7 +211,7 @@
   function restTimer() { turnAt = Date.now(); chips = 0; nextAt = turnAt + (chance(0.2) ? 8000 : 22000 + Math.random() * 15000); }
   function chipIn() {
     const now = Date.now();
-    if (!jokes() || !playing() || busy || ask || talking || document.hidden || $('pop').open || !turnAt || now < nextAt || chips >= 3 || !last || now - last.got > 8000) return;
+    if (!jokes() || !playing() || busy || ask || voice.talking() || document.hidden || $('pop').open || !turnAt || now < nextAt || chips >= 3 || !last || now - last.got > 8000) return;
     chips++; nextAt = now + 35000 + Math.random() * 30000;
     comment(game.turn, now - turnAt > 20000 ? 'slow' : 'chat');
   }

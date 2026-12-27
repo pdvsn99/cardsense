@@ -2,7 +2,23 @@
 
 An UNO assistant. Everyone joins the same game on their own phone, and each phone suggests the best card from its own hand.
 
-## Playing together
+## Playing with card holders
+
+This is the main way to play, and what the home screen leads with. The older version, one camera over two face-up hands (`table.html`), is kept as a backup under **Other ways to play**.
+
+Each player's phone sits in their holder with its back camera facing the cards. A tablet lies above the discard pile.
+
+1. Start a game on one phone and join it on the others, then tap **Read my cards in a holder** on each phone.
+2. Open `pile.html` on the tablet and type the game code. It isn't a player and never sees a hand.
+3. Deal, then tap **Start the round** on any phone. The first discard is filled in from the tablet.
+
+`public/holder.js` runs on the phone of whoever's turn it is, and compares their holder with the pile. If a card left the holder and the same one is on the pile, it was played. If a new card is on the pile and nothing left the holder, it was drawn and played. New cards in the holder were drawn or picked up. When only one camera has seen something, the phone asks its player. After an undo it always asks. Wilds always ask for the colour, and with more than two players a hand-swapping 7 asks who with. Everything can still be tapped in by hand.
+
+Only card names leave the devices. The tablet's report is kept apart from the table (`-pile` in `netlify/lib/handle.mjs`), with the table's version when that card appeared, so an old card isn't taken for a new move. Each phone says when it is its player's turn, and the tablet makes the comments, using only what everyone can see.
+
+Known gap: if someone draws a card and plays it straight onto an identical one, neither camera can tell. They tap it in.
+
+## Playing without cameras
 
 1. One person types their name and taps **Start a game**. They get a four-letter code.
 2. Everyone else opens the invite link, or taps **Join a game** and types the code.
@@ -17,7 +33,7 @@ When a round ends, it is saved in Supabase: player names, every move, the hands,
 
 The server needs `ROUND_SECRET` set in Netlify. Only its fingerprint is stored in Supabase.
 
-The camera page can also read overlapping cards held upright in rows, from their top left corners (`public/corners.js`). Choose "Cards in a holder" on the phone. This is a trial, and the table screen does not use it yet.
+The camera page can also read overlapping cards held upright in rows, from their top left corners (`public/corners.js`). Choose "Cards in a holder" on the phone to try it out without a game.
 
 The winner of each round gets the points left in the other hand, and the table screen keeps a running score to 500.
 
@@ -33,7 +49,9 @@ To run it on a computer: `npm install`, then `npm run dev`.
 | Screens (`public/index.html`, `public/app.js`) | Where you join a game, tap in cards and read the advice | Working |
 | Card recognition (`public/reader.js`, `public/camera.html`) | A phone camera names the cards it sees | Being tried out |
 | Table screen (`public/table.html`) | A shared tablet follows the camera and suggests the best move | Being tried out |
-| Phone stand | 3D printed holder facing a player's hand | Not started |
+| Holder reading (`public/corners.js`, `public/holder.js`) | Each phone reads its own player's cards | Being tried out |
+| Pile camera (`public/pile.html`) | A tablet above the discard pile sees what is played | Being tried out |
+| Phone stand | 3D printed holder facing a player's hand | Being printed |
 | Pile stand | Taller holder so a spare phone looks down at the piles | Not started |
 | Shared table (`netlify/`) | Keeps every phone in a game in step, without anyone's hand | Working |
 | Round history (`supabase/`) | Saves finished rounds, so there is something to learn from | Working |
@@ -71,4 +89,4 @@ Phones reload themselves when the site changes, at a quiet moment. After changin
 
 `table.html` is the shared screen for two players with their cards face up, one hand on each side of the picture and the discard pile in the middle. `public/watcher.js` compares several readings in a row with the game and suggests what happened (played, drew, picked up), and the players confirm with a tap. It holds both players' places in an ordinary game, so rules, advice, undo and saving use the same server code. It also says whose turn it is out loud.
 
-Not done yet: hiding the hands from each other, and cards that partly cover one another.
+This version has the hands face up. To keep them hidden, see Playing with card holders.

@@ -8,7 +8,7 @@ const file = name => fileURLToPath(new URL('../public/' + name, import.meta.url)
 const LINE = /const VERSION = '(\w+)';/;
 
 export function check() {
-  const text = ['index.html', 'app.js', 'engine.js'].map(f => readFileSync(file(f), 'utf8')).join('\n');
+  const text = ['index.html', 'app.js', 'engine.js', 'eye.js', 'holder.js', 'corners.js', 'corner-symbols.js', 'watcher.js', 'link.js', 'lines.js', 'voice.js'].map(f => readFileSync(file(f), 'utf8')).join('\n');
   return { now: text.match(LINE)[1], want: createHash('sha256').update(text.replace(LINE, '')).digest('hex').slice(0, 8) };
 }
 
